@@ -63,8 +63,8 @@ import com.example.security.BiometricAuthManager
 import com.example.ui.AppScreen
 import com.example.ui.WalletViewModel
 import com.example.ui.components.BiometricLockOverlay
+import android.widget.Toast
 import com.example.ui.screens.AddCardChooserBottomSheet
-import com.example.ui.screens.AndroidLockScreenPinSetupScreen
 import com.example.ui.screens.CardDetailBottomSheet
 import com.example.ui.screens.EditCardDialog
 import com.example.ui.screens.EditCardScreen
@@ -165,7 +165,6 @@ fun MainAppContent(
     val currentScreen by viewModel.currentScreen.collectAsState()
     val isLocked by viewModel.isLocked.collectAsState()
     val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
-    val masterPin by viewModel.masterPin.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val pixelAccent by viewModel.pixelAccent.collectAsState()
     val leatherFinish by viewModel.leatherFinish.collectAsState()
@@ -200,19 +199,13 @@ fun MainAppContent(
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (isLocked && isBiometricEnabled) {
-            // Absolute Security Shield: Cards are completely hidden behind biometric lock
+            // Absolute Security Shield: Cards are hidden behind Android system fingerprint / system PIN
             BiometricLockOverlay(
-                masterPin = masterPin,
-                onUnlockSuccess = {
-                    haptics?.success()
-                    biometricErrorMessage = null
-                    viewModel.unlockWallet()
-                },
                 onTriggerSystemBiometric = {
                     BiometricAuthManager.promptBiometric(
                         activity = activity,
                         title = "Unlock One Wallet",
-                        subtitle = "Verify fingerprint or device credentials to view your cards",
+                        subtitle = "Verify fingerprint or system screen lock to view your cards",
                         onSuccess = {
                             haptics?.success()
                             biometricErrorMessage = null
@@ -223,8 +216,20 @@ fun MainAppContent(
                         }
                     )
                 },
-                onSetMasterPin = { newPin ->
-                    viewModel.setMasterPin(newPin)
+                onTriggerSystemPin = {
+                    BiometricAuthManager.promptSystemDeviceCredential(
+                        activity = activity,
+                        title = "Unlock One Wallet",
+                        subtitle = "Enter your phone's system PIN, pattern, or password",
+                        onSuccess = {
+                            haptics?.success()
+                            biometricErrorMessage = null
+                            viewModel.unlockWallet()
+                        },
+                        onError = { err ->
+                            biometricErrorMessage = err
+                        }
+                    )
                 },
                 biometricError = biometricErrorMessage,
                 haptics = haptics
@@ -320,8 +325,6 @@ fun MainAppContent(
                         onAccentColorChange = { viewModel.setPixelAccent(it) },
                         isBiometricLockEnabled = isBiometricEnabled,
                         onToggleBiometricLock = { viewModel.toggleBiometricEnabled(it) },
-                        masterPin = masterPin,
-                        onUpdateMasterPin = { viewModel.setMasterPin(it) },
                         isHapticsEnabled = isHapticsEnabled,
                         onToggleHaptics = { viewModel.toggleHaptics(it) },
                         hapticSensitivity = hapticSensitivity,
@@ -380,84 +383,84 @@ fun MainAppContent(
                 )
             }
 
-            // First-load opt-in suggestion dialog: suggest setting up lock
+            // First-load opt-in suggestion dialog: enable Android system fingerprint & screen lock
             if (showLockSuggestionDialog) {
-                var showSetupPinPrompt by remember { mutableStateOf(false) }
-                var initialPinInput by remember { mutableStateOf("") }
-
-                if (!showSetupPinPrompt) {
-                    AlertDialog(
-                        onDismissRequest = { viewModel.dismissLockSuggestion() },
-                        icon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Fingerprint,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        },
-                        title = {
-                            Text(
-                                text = "Enable App Lock?",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissLockSuggestion() },
+                    icon = {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fingerprint,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
                             )
-                        },
-                        text = {
-                            Text(
-                                text = "Protect your cards with fingerprint or a personal master PIN.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    showSetupPinPrompt = true
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Set PIN & Enable", fontWeight = FontWeight.Bold)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = { viewModel.dismissLockSuggestion() }
-                            ) {
-                                Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(22.dp)
-                    )
-                } else {
-                    AndroidLockScreenPinSetupScreen(
-                        currentPin = masterPin,
-                        onPinSaved = { newPin ->
-                            viewModel.setMasterPin(newPin)
-                            viewModel.enableLockFromSuggestion()
-                            showSetupPinPrompt = false
-                        },
-                        onDismiss = {
-                            showSetupPinPrompt = false
-                            viewModel.dismissLockSuggestion()
-                        },
-                        haptics = haptics
-                    )
-                }
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = "Enable App Lock?",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Protect your cards using your phone's fingerprint or system screen lock (PIN, pattern, or password).",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (!BiometricAuthManager.isBiometricAvailable(activity)) {
+                                    Toast.makeText(
+                                        activity,
+                                        "Set up a fingerprint or screen lock in Android Settings first.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    viewModel.dismissLockSuggestion()
+                                } else {
+                                    BiometricAuthManager.promptBiometric(
+                                        activity = activity,
+                                        title = "Enable One Wallet Lock",
+                                        subtitle = "Confirm with your fingerprint or system screen lock",
+                                        onSuccess = {
+                                            viewModel.enableLockFromSuggestion()
+                                        },
+                                        onError = { err ->
+                                            Toast.makeText(activity, err, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Enable Lock", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { viewModel.dismissLockSuggestion() }
+                        ) {
+                            Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp)
+                )
             }
 
             // Dedicated Full-Page Screen for Card & Artwork Editing

@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sensors
@@ -107,12 +109,16 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -120,6 +126,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -270,6 +277,87 @@ fun WalletHomeScreen(
     val addCardDragOffset = remember { Animatable(0f) }
     var lastAddCardHapticMilestone by remember { mutableFloatStateOf(0f) }
 
+    val mainScrollState = rememberScrollState()
+    val density = LocalDensity.current
+    var bottomOverscrollUpPx by remember { mutableFloatStateOf(0f) }
+    var hasTriggeredOverscrollHaptic by remember { mutableStateOf(false) }
+    val showAllSlideThresholdPx = with(density) { 88.dp.toPx() }
+    val showAllImmediateThresholdPx = with(density) { 132.dp.toPx() }
+
+    // Ensure the add-card drawer collapses immediately whenever a card is selected
+    LaunchedEffect(isCardSelected) {
+        if (isCardSelected) {
+            addCardDragOffset.snapTo(0f)
+        } else {
+            bottomOverscrollUpPx = 0f
+            hasTriggeredOverscrollHaptic = false
+            if (mainScrollState.value > 0) {
+                mainScrollState.animateScrollTo(0)
+            }
+        }
+    }
+
+    val slideUpToShowAllConnection = remember(isCardSelected, showAllSlideThresholdPx, showAllImmediateThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // If user pulls back down after overscrolling at bottom, release the overscroll indicator first
+                if (isCardSelected && bottomOverscrollUpPx > 0f && available.y > 0f) {
+                    val consumedY = min(bottomOverscrollUpPx, available.y)
+                    bottomOverscrollUpPx = (bottomOverscrollUpPx - consumedY).coerceAtLeast(0f)
+                    if (bottomOverscrollUpPx < showAllSlideThresholdPx) {
+                        hasTriggeredOverscrollHaptic = false
+                    }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (!isCardSelected || source != NestedScrollSource.UserInput) return Offset.Zero
+
+                // available.y < 0f means user is sliding UP past the bottom of the card details
+                if (available.y < 0f && !mainScrollState.canScrollForward) {
+                    bottomOverscrollUpPx = (bottomOverscrollUpPx - available.y)
+                        .coerceIn(0f, showAllImmediateThresholdPx * 1.25f)
+
+                    if (bottomOverscrollUpPx >= showAllSlideThresholdPx && !hasTriggeredOverscrollHaptic) {
+                        hasTriggeredOverscrollHaptic = true
+                        haptics?.cardDragTick()
+                    }
+
+                    if (bottomOverscrollUpPx >= showAllImmediateThresholdPx) {
+                        bottomOverscrollUpPx = 0f
+                        hasTriggeredOverscrollHaptic = false
+                        haptics?.stackCollapse()
+                        selectedCardId = null
+                    }
+                    return Offset(0f, available.y)
+                } else if (consumed.y > 0f) {
+                    bottomOverscrollUpPx = 0f
+                    hasTriggeredOverscrollHaptic = false
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (isCardSelected && bottomOverscrollUpPx >= showAllSlideThresholdPx) {
+                    bottomOverscrollUpPx = 0f
+                    hasTriggeredOverscrollHaptic = false
+                    haptics?.stackCollapse()
+                    selectedCardId = null
+                    return available
+                }
+                bottomOverscrollUpPx = 0f
+                hasTriggeredOverscrollHaptic = false
+                return Velocity.Zero
+            }
+        }
+    }
+
     val isAddMenuOpen = addCardDragOffset.value > 20f
 
     // Hardware back navigation handler: collapses merged Add Card plus sign or deselects card
@@ -288,8 +376,8 @@ fun WalletHomeScreen(
         }
     }
 
-    // Keep the half-visible plus sign always present on the home screen
-    val isPlusSignOn = !isOverlayOpen && cardToDelete == null
+    // Show the half-visible plus sign on home screen ONLY when no card is selected for details
+    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null
 
     Box(
         modifier = modifier
@@ -495,7 +583,8 @@ fun WalletHomeScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .nestedScroll(slideUpToShowAllConnection)
+                    .verticalScroll(mainScrollState)
             ) {
                 if (cards.isEmpty()) {
                     // Material 3 Expressive Empty Wallet State
@@ -583,6 +672,7 @@ fun WalletHomeScreen(
                         onEditCard = onEditCard,
                         onDeleteCard = { card -> cardToDelete = card },
                         onReorderCards = onReorderCards,
+                        slideUpProgress = (bottomOverscrollUpPx / showAllSlideThresholdPx).coerceIn(0f, 1f),
                         haptics = haptics
                     )
                 }
@@ -590,7 +680,11 @@ fun WalletHomeScreen(
         }
 
         // ================= 3. HALF-SCREEN EXPANDING PLUS SIGN WITH MERGED ADD CARD SCREEN =================
-        if (isPlusSignOn) {
+        AnimatedVisibility(
+            visible = isPlusSignOn,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(160))
+        ) {
             val pullFraction = (addCardDragOffset.value / maxAddDragOffset).coerceIn(0f, 1f)
             val primaryColor = MaterialTheme.colorScheme.primary
             val sheetSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -922,6 +1016,7 @@ private fun VerticalStackedCardsView(
     onEditCard: (CardEntity) -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
     onReorderCards: (List<CardEntity>) -> Unit = {},
+    slideUpProgress: Float = 0f,
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
 ) {
@@ -942,7 +1037,21 @@ private fun VerticalStackedCardsView(
         isCvvRevealed = false
     }
 
-    val activeCard = if (selectedCardId != null) orderedCards.find { it.id == selectedCardId } else null
+    val selectedIndex = if (selectedCardId != null) {
+        orderedCards.indexOfFirst { it.id == selectedCardId }
+    } else {
+        -1
+    }
+    val activeCard = if (selectedIndex >= 0) orderedCards[selectedIndex] else null
+
+    // Collapse stack height cleanly to the selected card so details sit directly beneath it
+    val visibleStackCount = if (selectedIndex >= 0) selectedIndex + 1 else orderedCards.size
+    val targetStackHeight = 210.dp + ((visibleStackCount - 1).coerceAtLeast(0) * 72).dp
+    val animatedStackHeight by animateDpAsState(
+        targetValue = targetStackHeight,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+        label = "stackHeight"
+    )
 
     Column(
         modifier = modifier
@@ -952,29 +1061,49 @@ private fun VerticalStackedCardsView(
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Overlapping Stack of Cards with Drag-to-Reorder physics (Zero shadow)
-        val totalStackHeight = 210.dp + ((orderedCards.size - 1).coerceAtLeast(0) * 72).dp
-
-        Box(
+        // Overlapping Stack of Cards: cards below the selected card slide smoothly to the left
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(totalStackHeight)
+                .height(animatedStackHeight)
         ) {
+            val containerWidthPx = with(density) { maxWidth.toPx() }
+            val slideLeftOffscreenPx = -(containerWidthPx + with(density) { 64.dp.toPx() })
+            val staggerOffsetPx = with(density) { 40.dp.toPx() }
+
             orderedCards.forEachIndexed { index, card ->
                 val isBeingDragged = draggingCardId == card.id
                 val isSelected = selectedCardId == card.id
+                val isBelowSelected = selectedIndex >= 0 && index > selectedIndex
 
                 val cardScale by animateFloatAsState(
                     targetValue = if (isBeingDragged) 1.05f else if (isSelected) 1.02f else 1f,
                     animationSpec = spring(stiffness = 400f),
-                    label = "scale"
+                    label = "scale_${card.id}"
                 )
 
                 val targetTopOffset = (index * 72).dp
                 val animatedTopOffset by animateDpAsState(
                     targetValue = targetTopOffset,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.8f),
-                    label = "cardPos"
+                    label = "cardPos_${card.id}"
+                )
+
+                val rankBelow = (index - selectedIndex).coerceAtLeast(1)
+                val targetTranslationX = if (isBelowSelected) {
+                    slideLeftOffscreenPx - ((rankBelow - 1) * staggerOffsetPx)
+                } else {
+                    0f
+                }
+                val animatedTranslationX by animateFloatAsState(
+                    targetValue = targetTranslationX,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                    label = "slideLeftX_${card.id}"
+                )
+                val animatedAlpha by animateFloatAsState(
+                    targetValue = if (isBelowSelected) 0f else 1f,
+                    animationSpec = tween(durationMillis = if (isBelowSelected) 220 else 280),
+                    label = "slideLeftAlpha_${card.id}"
                 )
 
                 Box(
@@ -985,11 +1114,14 @@ private fun VerticalStackedCardsView(
                         )
                         .zIndex(if (isBeingDragged) 1000f else (if (isSelected) 100f else index.toFloat()))
                         .graphicsLayer {
+                            translationX = animatedTranslationX
+                            alpha = animatedAlpha
                             scaleX = cardScale
                             scaleY = cardScale
                             shadowElevation = 0f
                         }
-                        .pointerInput(card.id, orderedCards.size) {
+                        .pointerInput(card.id, orderedCards.size, isBelowSelected) {
+                            if (isBelowSelected) return@pointerInput
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
                                     draggingCardId = card.id
@@ -1035,7 +1167,7 @@ private fun VerticalStackedCardsView(
                         enableTiltSensor = true,
                         haptics = haptics,
                         onCardClick = {
-                            if (draggingCardId == null) {
+                            if (draggingCardId == null && !isBelowSelected) {
                                 haptics?.cardDraw()
                                 onSelectCard(if (selectedCardId == card.id) null else card.id)
                             }
@@ -1385,7 +1517,79 @@ private fun VerticalStackedCardsView(
             }
         }
 
-        Spacer(modifier = Modifier.height(28.dp))
+        // Subtle "Slide up to show all cards" footer cue below card details
+        if (activeCard != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            val pillScale by animateFloatAsState(
+                targetValue = 1f + (slideUpProgress * 0.06f),
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "showAllPillScale"
+            )
+            Surface(
+                onClick = {
+                    haptics?.stackCollapse()
+                    onSelectCard(null)
+                },
+                shape = CircleShape,
+                color = if (slideUpProgress >= 0.95f) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (slideUpProgress >= 0.95f) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                modifier = Modifier
+                    .testTag("show_all_cards_pill")
+                    .graphicsLayer {
+                        scaleX = pillScale
+                        scaleY = pillScale
+                        translationY = -(slideUpProgress * 12f)
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Show all cards",
+                        tint = if (slideUpProgress >= 0.95f) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (slideUpProgress >= 0.95f) {
+                            "Release to show all cards"
+                        } else {
+                            "Slide up to show all cards"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (slideUpProgress >= 0.95f) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        }
+
+        // Generous bottom clearance above system navigation bar so full details scroll cleanly to the bottom
+        Spacer(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .height(if (activeCard != null) 40.dp else 84.dp)
+        )
     }
 }
 

@@ -25,8 +25,8 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LightMode
+import android.widget.Toast
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppUpdateInfo
 import com.example.data.AppUpdateService
+import com.example.security.BiometricAuthManager
 import com.example.security.HapticSensitivity
 import com.example.security.HapticsHelper
 import com.example.ui.theme.PixelAccentColor
@@ -83,8 +84,6 @@ fun SettingsScreen(
     onAccentColorChange: (PixelAccentColor) -> Unit = {},
     isBiometricLockEnabled: Boolean,
     onToggleBiometricLock: (Boolean) -> Unit,
-    masterPin: String,
-    onUpdateMasterPin: (String) -> Unit,
     isHapticsEnabled: Boolean,
     onToggleHaptics: (Boolean) -> Unit,
     hapticSensitivity: HapticSensitivity = HapticSensitivity.MEDIUM,
@@ -102,20 +101,7 @@ fun SettingsScreen(
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
 ) {
-    var showPinDialog by remember { mutableStateOf(false) }
-
-    if (showPinDialog) {
-        AndroidLockScreenPinSetupScreen(
-            currentPin = masterPin,
-            onPinSaved = { newPin ->
-                onUpdateMasterPin(newPin)
-                showPinDialog = false
-            },
-            onDismiss = { showPinDialog = false },
-            haptics = haptics
-        )
-        return
-    }
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -298,13 +284,13 @@ fun SettingsScreen(
                     ListItem(
                         headlineContent = {
                             Text(
-                                text = "Screen Lock & Fingerprint",
+                                text = "System Lock & Fingerprint",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         },
                         supportingContent = {
                             Text(
-                                text = "Always require biometric or PIN verification when opening the wallet",
+                                text = "Require your phone's fingerprint or system PIN, pattern, or password to open One Wallet",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -328,66 +314,22 @@ fun SettingsScreen(
                         trailingContent = {
                             Switch(
                                 checked = isBiometricLockEnabled,
-                                onCheckedChange = {
+                                onCheckedChange = { enabled ->
                                     haptics?.cardSelect()
-                                    onToggleBiometricLock(it)
+                                    if (enabled && !BiometricAuthManager.isBiometricAvailable(context)) {
+                                        Toast.makeText(
+                                            context,
+                                            "Set up a fingerprint or screen lock in Android Settings first.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else {
+                                        onToggleBiometricLock(enabled)
+                                    }
                                 }
                             )
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                     )
-
-                    if (isBiometricLockEnabled) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        ListItem(
-                            modifier = Modifier.clickable { showPinDialog = true },
-                            headlineContent = {
-                                Text(
-                                    text = "In-App Backup PIN",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    text = "Emergency fallback if biometrics are unavailable",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            leadingContent = {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Pin,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            },
-                            trailingContent = {
-                                FilledTonalButton(
-                                    onClick = { showPinDialog = true },
-                                    shape = MaterialTheme.shapes.medium
-                                ) {
-                                    Text(
-                                        text = if (masterPin.isNotBlank()) "Change PIN" else "Set PIN",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
-                    }
                 }
             }
 
@@ -515,7 +457,6 @@ fun SettingsScreen(
             }
 
             // 5. APP UPDATES & VERSION
-            val context = LocalContext.current
             SettingsSectionTitle("App Updates")
 
             Card(

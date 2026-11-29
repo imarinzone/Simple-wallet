@@ -67,9 +67,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     private val _showLockSuggestionDialog = MutableStateFlow(!_hasSuggestedLock.value && !_isBiometricEnabled.value)
     val showLockSuggestionDialog: StateFlow<Boolean> = _showLockSuggestionDialog.asStateFlow()
 
-    private val _masterPin = MutableStateFlow(prefs.getString("pref_master_pin", "") ?: "")
-    val masterPin: StateFlow<String> = _masterPin.asStateFlow()
-
     private val _themeMode = MutableStateFlow(
         try {
             ThemeMode.valueOf(prefs.getString("pref_theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
@@ -131,6 +128,9 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         haptics.sensitivity = _hapticSensitivity.value
+        if (prefs.contains("pref_master_pin")) {
+            prefs.edit().remove("pref_master_pin").apply()
+        }
 
         // Check for updates automatically on app launch if enabled
         if (_autoCheckUpdates.value) {
@@ -288,11 +288,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) {
             _isLocked.value = false
         }
-    }
-
-    fun setMasterPin(pin: String) {
-        _masterPin.value = pin
-        prefs.edit().putString("pref_master_pin", pin).apply()
     }
 
     fun toggleHaptics(enabled: Boolean) {
