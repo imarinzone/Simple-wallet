@@ -5,9 +5,27 @@ on:
     branches:
       - main
       - master
+    tags:
+      - 'v*.*.*'
+      - 'v*'
   release:
     types: [published, created]
   workflow_dispatch:
+    inputs:
+      version_tag:
+        description: 'Release version tag (e.g., v1.2.1)'
+        required: false
+        default: ''
+      create_github_release:
+        description: 'Publish a GitHub Release with the built APK'
+        required: false
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark release as pre-release'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,110 +34,171 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  APP_NAME: OneWallet
+  APPLICATION_ID: com.aistudio.onewallet.kxpzql
+  GRADLE_VERSION: '9.3.1'
+  JAVA_VERSION: '21'
+
 jobs:
   build:
-    name: Build & Release Android APK
+    name: Build & Sign Release APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
+      - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up JDK 21
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Gradle
+      - name: Configure Android SDK Licenses
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "${SDK_DIR}/licenses"
+          printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "${SDK_DIR}/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910" > "${SDK_DIR}/licenses/android-sdk-preview-license"
+          printf "\n601085b94cd77f0b54ff86406957099ebe79c4d6" > "${SDK_DIR}/licenses/android-googletv-license"
+          printf "\nceff83576aac4f7f37cb98fe189e9fb3c49d3b81" > "${SDK_DIR}/licenses/android-googlexr-license"
+          printf "\n859f317696f67ef3d7f30a50a5560e7834b43903" > "${SDK_DIR}/licenses/android-sdk-arm-dbt-license"
+          printf "\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a" > "${SDK_DIR}/licenses/google-gdk-license"
+          printf "\n3a7848b1d7366ca5cfa0be477627644ca73f47e3" > "${SDK_DIR}/licenses/microxr-sysimage-license"
+          printf "\ne9acab5b5fbb560a72cfaecce8946896ff6aab9d" > "${SDK_DIR}/licenses/mips-android-sysimage-license"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "Android SDK licenses configured in ${SDK_DIR}/licenses"
+
+      - name: Set up Gradle ${{ env.GRADLE_VERSION }}
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: false
 
-      - name: Accept Android SDK Licenses
+      - name: Prepare Environment File
+        shell: bash
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$SDKMANAGER" ]; then
-            set +o pipefail
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            set -o pipefail
-          fi
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Prepare Build Environment & Keystore
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-        run: |
-          # Ensure .env file exists for BuildConfig
-          if [ -f .env.example ] && [ ! -f .env ]; then
+          if [[ ! -f ".env" && -f ".env.example" ]]; then
             cp .env.example .env
-          elif [ ! -f .env ]; then
+          elif [[ ! -f ".env" ]]; then
             touch .env
           fi
 
-          # Optional custom upload keystore from GitHub Secrets (if configured)
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
-          fi
+      - name: Restore Persistent Signing Keystore
+        id: keystore
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          PROVISIONED_KEYSTORE_B64: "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"
+        run: |
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
 
-          # Decode persistent repository keystore (strip any CRLF/whitespace so base64 never fails)
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-          fi
-
-          # Verify persistent keystore integrity so releases share a consistent signing certificate
-          if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ]; then
-            echo "Using custom upload keystore from GitHub Secrets (my-upload-key.jks)"
-            keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" >/dev/null
-          elif [ -f debug.keystore ] && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
-            echo "Using persistent repository keystore (debug.keystore decoded from debug.keystore.base64)"
+          # Always restore debug.keystore from repo file or embedded provisioned keystore
+          # so debug builds and unit tests also use the exact same persistent certificate
+          if [[ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]]; then
+            echo "Restoring debug.keystore from debug.keystore.base64..."
+            tr -d '[:space:]' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
           else
-            echo "::warning::No persistent keystore found (my-upload-key.jks or debug.keystore.base64). Generating fallback keystore; add debug.keystore.base64 or KEYSTORE_BASE64 secret to keep in-place updates working."
-            rm -f debug.keystore
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "Restoring debug.keystore from embedded provisioned certificate (SHA-1: 93:E3:30:34:FA:07:8B:29:14:8D:E3:08:96:D4:12:14:04:F1:F4:CE)..."
+            printf '%s' "${PROVISIONED_KEYSTORE_B64}" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
           fi
+
+          # Prefer custom upload keystore from GitHub Secrets if configured; otherwise reuse the
+          # persistent provisioned certificate (aliased as 'upload') so every release shares the
+          # exact same signature and Android always allows in-place updates.
+          if [[ -n "${RELEASE_KEYSTORE_BASE64}" && -n "${SECRET_STORE_PASSWORD}" ]]; then
+            echo "Using custom upload keystore from GitHub Secrets (my-upload-key.jks)..."
+            printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_FILE}"
+            RESOLVED_STORE_PASSWORD="${SECRET_STORE_PASSWORD}"
+            RESOLVED_KEY_ALIAS="${SECRET_KEY_ALIAS:-upload}"
+            RESOLVED_KEY_PASSWORD="${SECRET_KEY_PASSWORD:-${SECRET_STORE_PASSWORD}}"
+          else
+            echo "Configuring persistent release keystore from provisioned certificate..."
+            cp "${GITHUB_WORKSPACE}/debug.keystore" "${KEYSTORE_FILE}"
+            RESOLVED_STORE_PASSWORD="android"
+            RESOLVED_KEY_ALIAS="upload"
+            RESOLVED_KEY_PASSWORD="android"
+            keytool -changealias \
+              -keystore "${KEYSTORE_FILE}" \
+              -storepass "${RESOLVED_STORE_PASSWORD}" \
+              -alias "androiddebugkey" \
+              -destalias "${RESOLVED_KEY_ALIAS}" \
+              -keypass "${RESOLVED_KEY_PASSWORD}"
+          fi
+
+          echo "Verified Release Signing Certificate Fingerprints:"
+          KEYTOOL_OUTPUT=$(keytool -list -v -keystore "${KEYSTORE_FILE}" -storepass "${RESOLVED_STORE_PASSWORD}" -alias "${RESOLVED_KEY_ALIAS}")
+          printf '%s\n' "$KEYTOOL_OUTPUT" | grep -E "Alias name|SHA1:|SHA256:" || true
+
+          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=${RESOLVED_STORE_PASSWORD}" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=${RESOLVED_KEY_ALIAS}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${RESOLVED_KEY_PASSWORD}" >> "$GITHUB_ENV"
 
       - name: Calculate Release Version and Code
         id: versioning
+        shell: bash
         run: |
           RUN_NUM="${{ github.run_number }}"
           MIN_CODE=$(( 1020000 + RUN_NUM ))
 
-          if [ "${{ github.event_name }}" = "release" ] && [ -n "${{ github.event.release.tag_name }}" ]; then
+          if [[ "${{ github.event_name }}" == "release" && -n "${{ github.event.release.tag_name }}" ]]; then
             RAW_TAG="${{ github.event.release.tag_name }}"
-            V_NAME="${RAW_TAG#v}"
-            V_NAME="${V_NAME#V}"
-            IFS='.-_' read -r MAJOR MINOR PATCH _ <<< "$V_NAME"
-            MAJOR=${MAJOR:-1}
-            MINOR=${MINOR:-2}
-            PATCH=${PATCH:-0}
-            if [[ "$MAJOR" =~ ^[0-9]+$ ]] && [[ "$MINOR" =~ ^[0-9]+$ ]] && [[ "$PATCH" =~ ^[0-9]+$ ]]; then
-              TAG_CODE=$(( MAJOR * 1000000 + MINOR * 10000 + PATCH ))
-            else
-              TAG_CODE=$MIN_CODE
-            fi
-            if [ "$TAG_CODE" -gt "$MIN_CODE" ]; then
-              V_CODE=$TAG_CODE
-            else
-              V_CODE=$MIN_CODE
-            fi
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RAW_TAG="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.version_tag }}" ]]; then
+            RAW_TAG="${{ inputs.version_tag }}"
           else
-            V_NAME="1.2.${RUN_NUM}"
+            RAW_TAG="v1.2.${RUN_NUM}"
+          fi
+
+          if [[ "${RAW_TAG}" != v* && "${RAW_TAG}" != V* ]]; then
+            RAW_TAG="v${RAW_TAG}"
+          fi
+
+          V_NAME="${RAW_TAG#v}"
+          V_NAME="${V_NAME#V}"
+
+          IFS='.-_' read -r MAJOR MINOR PATCH _ <<< "$V_NAME"
+          MAJOR=${MAJOR:-1}
+          MINOR=${MINOR:-2}
+          PATCH=${PATCH:-0}
+          if [[ "$MAJOR" =~ ^[0-9]+$ ]] && [[ "$MINOR" =~ ^[0-9]+$ ]] && [[ "$PATCH" =~ ^[0-9]+$ ]]; then
+            TAG_CODE=$(( MAJOR * 1000000 + MINOR * 10000 + PATCH ))
+          else
+            TAG_CODE=$MIN_CODE
+          fi
+
+          if [[ "$TAG_CODE" -gt "$MIN_CODE" ]]; then
+            V_CODE=$TAG_CODE
+          else
             V_CODE=$MIN_CODE
           fi
 
-          echo "VERSION_NAME=$V_NAME" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$V_CODE" >> "$GITHUB_ENV"
-          echo "version_name=$V_NAME" >> "$GITHUB_OUTPUT"
-          echo "version_code=$V_CODE" >> "$GITHUB_OUTPUT"
-          echo "Building version $V_NAME (versionCode: $V_CODE)"
+          echo "VERSION_NAME=${V_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${V_CODE}" >> "$GITHUB_ENV"
+          echo "tag=v${V_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${V_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${V_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${V_NAME} (tag: v${V_NAME}, versionCode: ${V_CODE})"
 
       - name: Run Unit & Robolectric Tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        shell: bash
+        run: |
+          if [[ -f "./gradlew" && -f "gradle/wrapper/gradle-wrapper.jar" ]]; then
+            chmod +x ./gradlew
+            ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+          else
+            gradle testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+          fi
 
       - name: Upload Test Results
         if: always()
@@ -128,62 +207,84 @@ jobs:
           name: unit-test-results
           path: app/build/reports/tests/
           if-no-files-found: ignore
+          retention-days: 14
 
-      - name: Build Signed Release APK with Gradle
-        env:
-          VERSION_NAME: ${{ steps.versioning.outputs.version_name }}
-          VERSION_CODE: ${{ steps.versioning.outputs.version_code }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Build Signed Release APK
+        shell: bash
+        run: |
+          if [[ -f "./gradlew" && -f "gradle/wrapper/gradle-wrapper.jar" ]]; then
+            chmod +x ./gradlew
+            ./gradlew assembleRelease --no-daemon --no-configuration-cache --stacktrace
+          else
+            gradle assembleRelease --no-daemon --no-configuration-cache --stacktrace
+          fi
 
       - name: Verify & Organize Signed Release APK
         id: apks
+        shell: bash
         run: |
           mkdir -p release-apks
-          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$RELEASE_APK" ]; then
-            echo "Error: Signed release APK not found at $RELEASE_APK"
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" -print -quit)
+          if [[ -z "${RELEASE_APK}" || ! -f "${RELEASE_APK}" ]]; then
+            echo "Error: Signed release APK not found in app/build/outputs/apk/release"
             exit 1
           fi
 
           # Verify APK package metadata & signature without triggering SIGPIPE under pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           AAPT2_BIN=$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$AAPT2_BIN" ]; then
+          if [[ -n "$AAPT2_BIN" ]]; then
             BADGING_OUTPUT=$("$AAPT2_BIN" dump badging "$RELEASE_APK")
             printf '%s\n' "$BADGING_OUTPUT" | grep -E '^(package:|application-label:|sdkVersion:|targetSdkVersion:)' || true
           fi
 
           APKSIGNER_BIN=$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$APKSIGNER_BIN" ]; then
+          if [[ -n "$APKSIGNER_BIN" ]]; then
             "$APKSIGNER_BIN" verify -v --print-certs "$RELEASE_APK"
           fi
 
-          # Publish only signed release APK so users never mix debug and release builds
-          cp "$RELEASE_APK" "release-apks/OneWallet-release.apk"
+          # Publish signed release APK with consistent filename + SHA-256 checksum
+          APK_DEST="release-apks/${APP_NAME}-release.apk"
+          cp "${RELEASE_APK}" "${APK_DEST}"
+          sha256sum "${APK_DEST}" > "${APK_DEST}.sha256"
           echo "Generated signed release APK in release-apks:"
           ls -lh release-apks/
 
       - name: Upload Release APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OneWallet-Release-APK
-          path: release-apks/*.apk
+          name: ${{ env.APP_NAME }}-v${{ steps.versioning.outputs.version_name }}-release
+          path: |
+            release-apks/*.apk
+            release-apks/*.sha256
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish APK to GitHub Release
-        if: success() && (github.event_name == 'release' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')))
-        continue-on-error: true
+        if: >-
+          success() && (
+            github.event_name == 'release' ||
+            github.ref_type == 'tag' ||
+            (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
+            (github.event_name == 'workflow_dispatch' && inputs.create_github_release != false)
+          )
         uses: softprops/action-gh-release@v2
         with:
-          files: release-apks/OneWallet-release.apk
-          tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || format('v{0}', steps.versioning.outputs.version_name) }}
-          name: ${{ github.event_name == 'release' && github.event.release.name || format('Release v{0}', steps.versioning.outputs.version_name) }}
+          tag_name: ${{ steps.versioning.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "${{ env.APP_NAME }} ${{ steps.versioning.outputs.tag }}"
+          body: |
+            ## One Wallet ${{ steps.versioning.outputs.tag }}
+
+            ### Installation Note
+            This release is signed with the persistent One Wallet signing certificate (`SHA-1: 93:E3:30:34:FA:07:8B:29:14:8D:E3:08:96:D4:12:14:04:F1:F4:CE`) so future releases install directly as in-place updates without losing your cards.
+
+            If upgrading from an older APK that was signed with a temporary fallback certificate, uninstall that previous build **once** before installing this release—every release after this will update in-place cleanly.
+          files: |
+            release-apks/*.apk
+            release-apks/*.sha256
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: ${{ inputs.prerelease == true }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
