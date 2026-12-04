@@ -56,8 +56,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
 import com.example.data.AppUpdateService
+import com.example.data.SharedImageHelper
 import com.example.nfc.NfcCardReaderManager
 import com.example.security.BiometricAuthManager
 import com.example.ui.AppScreen
@@ -80,18 +81,17 @@ import com.example.ui.theme.OneWalletTheme
 
 class MainActivity : FragmentActivity() {
     private lateinit var nfcManager: NfcCardReaderManager
-    private var activeViewModel: WalletViewModel? = null
+    private lateinit var walletViewModel: WalletViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nfcManager = NfcCardReaderManager(this)
+        walletViewModel = ViewModelProvider(this)[WalletViewModel::class.java]
         enableEdgeToEdge()
 
         setContent {
-            val viewModel: WalletViewModel = viewModel()
-            activeViewModel = viewModel
-            val themeMode by viewModel.themeMode.collectAsState()
-            val pixelAccent by viewModel.pixelAccent.collectAsState()
+            val themeMode by walletViewModel.themeMode.collectAsState()
+            val pixelAccent by walletViewModel.pixelAccent.collectAsState()
 
             val isDarkTheme = when (themeMode) {
                 ThemeMode.DARK -> true
@@ -105,18 +105,18 @@ class MainActivity : FragmentActivity() {
             ) {
                 MainAppContent(
                     activity = this@MainActivity,
-                    viewModel = viewModel
+                    viewModel = walletViewModel
                 )
             }
         }
 
-        intent?.let { processNfcIntent(it) }
+        intent?.let { processIncomingIntent(it) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        processNfcIntent(intent)
+        processIncomingIntent(intent)
     }
 
     override fun onResume() {
@@ -136,20 +136,35 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         // Automatically re-lock wallet when backgrounded if biometric lock is active
-        if (activeViewModel?.isBiometricEnabled?.value == true) {
-            activeViewModel?.lockWallet()
+        if (::walletViewModel.isInitialized && walletViewModel.isBiometricEnabled.value) {
+            walletViewModel.lockWallet()
         }
     }
 
-    private fun processNfcIntent(intent: Intent) {
+    private fun processIncomingIntent(intent: Intent) {
+        val sharedImageUri = SharedImageHelper.extractSharedImageUri(intent)
+        if (sharedImageUri != null) {
+            // Clear action so configuration changes don't re-import the same image
+            intent.action = null
+            intent.removeExtra(Intent.EXTRA_STREAM)
+            walletViewModel.onSharedImageReceived(this, sharedImageUri) {
+                Toast.makeText(
+                    this,
+                    getString(R.string.shared_image_load_error),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
+        processNfcIntent(intent)
+    }
 
-        if (!::nfcManager.isInitialized) return
+    private fun processNfcIntent(intent: Intent) {
+        if (!::nfcManager.isInitialized || !::walletViewModel.isInitialized) return
         val result = nfcManager.parseIntent(intent)
         if (result?.suggestedCard != null) {
-            activeViewModel?.let { vm ->
-                vm.haptics.success()
-                vm.onPhysicalNfcCardScanned(result.suggestedCard)
-            }
+            walletViewModel.haptics.success()
+            walletViewModel.onPhysicalNfcCardScanned(result.suggestedCard)
         }
     }
 }
@@ -171,6 +186,7 @@ fun MainAppContent(
     val isHapticsEnabled by viewModel.isHapticsEnabled.collectAsState()
     val hapticSensitivity by viewModel.hapticSensitivity.collectAsState()
     val scannedPhysicalCard by viewModel.scannedPhysicalCard.collectAsState()
+    val pendingSharedImage by viewModel.pendingSharedImage.collectAsState()
     val showLockSuggestionDialog by viewModel.showLockSuggestionDialog.collectAsState()
     val isOnlineCardArtEnabled by viewModel.isOnlineCardArtEnabled.collectAsState()
     val selectedCardForEdit by viewModel.selectedCardForEdit.collectAsState()
@@ -190,6 +206,7 @@ fun MainAppContent(
 
     // Hardware back navigation handler
     BackHandler(enabled = currentScreen != AppScreen.WALLET_HOME) {
+        viewModel.clearPendingSharedImage()
         viewModel.navigateTo(AppScreen.WALLET_HOME)
     }
 
@@ -288,9 +305,14 @@ fun MainAppContent(
 
                 AppScreen.SCAN_CAMERA -> {
                     ScanCardScreen(
-                        onNavigateBack = { viewModel.navigateTo(AppScreen.WALLET_HOME) },
+                        onNavigateBack = {
+                            viewModel.clearPendingSharedImage()
+                            viewModel.navigateTo(AppScreen.WALLET_HOME)
+                        },
                         onCardSaved = { viewModel.saveCard(it) },
-                        initialManualMode = startInManualMode,
+                        initialManualMode = if (pendingSharedImage != null) false else startInManualMode,
+                        sharedImage = pendingSharedImage,
+                        onClearSharedImage = { viewModel.clearPendingSharedImage(it) },
                         isOnlineCardArtEnabled = isOnlineCardArtEnabled,
                         onEnableOnlineCardArt = { viewModel.toggleOnlineCardArt(true) },
                         haptics = haptics

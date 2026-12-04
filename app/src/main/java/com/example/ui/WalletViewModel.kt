@@ -2,12 +2,15 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppDatabase
 import com.example.data.AppUpdateInfo
 import com.example.data.AppUpdateService
 import com.example.data.CardEntity
+import com.example.data.SharedImageHelper
 import com.example.data.WalletRepository
 import com.example.security.HapticSensitivity
 import com.example.security.HapticsHelper
@@ -15,12 +18,19 @@ import com.example.ui.components.LeatherFinish
 import com.example.ui.components.LeatherFinishes
 import com.example.ui.screens.ThemeMode
 import com.example.ui.theme.PixelAccentColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class SharedCardImage(
+    val requestId: Long,
+    val bitmap: Bitmap
+)
 
 enum class AppScreen {
     WALLET_HOME,
@@ -102,6 +112,9 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _scannedPhysicalCard = MutableStateFlow<CardEntity?>(null)
     val scannedPhysicalCard: StateFlow<CardEntity?> = _scannedPhysicalCard.asStateFlow()
+
+    private val _pendingSharedImage = MutableStateFlow<SharedCardImage?>(null)
+    val pendingSharedImage: StateFlow<SharedCardImage?> = _pendingSharedImage.asStateFlow()
 
     // Setting Flag: Fetch actual card artwork from the internet (default false / turned off as requested)
     private val _isOnlineCardArtEnabled = MutableStateFlow(prefs.getBoolean("pref_online_card_art", false))
@@ -193,8 +206,44 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         _scannedPhysicalCard.value = null
     }
 
+    fun onSharedImageReceived(
+        context: Context,
+        uri: Uri,
+        onDecodeFailed: () -> Unit = {}
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val decodedBitmap = withContext(Dispatchers.IO) {
+                SharedImageHelper.decodeBitmapSafely(appContext, uri)
+            }
+            if (decodedBitmap != null) {
+                _pendingSharedImage.value = SharedCardImage(
+                    requestId = System.nanoTime(),
+                    bitmap = decodedBitmap
+                )
+                _selectedCardForDetail.value = null
+                _selectedCardForEdit.value = null
+                _scannedPhysicalCard.value = null
+                _showLockSuggestionDialog.value = false
+                _currentScreen.value = AppScreen.SCAN_CAMERA
+                haptics.cardSelect()
+            } else {
+                onDecodeFailed()
+            }
+        }
+    }
+
+    fun clearPendingSharedImage(requestId: Long? = null) {
+        if (requestId == null || _pendingSharedImage.value?.requestId == requestId) {
+            _pendingSharedImage.value = null
+        }
+    }
+
 
     fun navigateTo(screen: AppScreen) {
+        if (screen != AppScreen.SCAN_CAMERA) {
+            _pendingSharedImage.value = null
+        }
         _currentScreen.value = screen
     }
 
@@ -240,6 +289,7 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun saveCard(card: CardEntity) {
         viewModelScope.launch {
             repository.saveCard(card)
+            _pendingSharedImage.value = null
             _currentScreen.value = AppScreen.WALLET_HOME
             _isWalletOpen.value = true
         }

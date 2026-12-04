@@ -209,7 +209,7 @@ object GeminiCardScannerService {
         // ==========================================
         // 2. EXTRACT EXPIRATION DATE (MM/YY or MM/YYYY)
         // ==========================================
-        val expiryRegex = Regex("""\b(0[1-9]|1[0-2])\s*[/.\- ]\s*([2-3]\d)\b""")
+        val expiryRegex = Regex("""\b(0[1-9]|1[0-2])\s*[/.\-]\s*(?:20)?([2-4]\d)\b""")
         for (line in lines) {
             val match = expiryRegex.find(line.text)
             if (match != null) {
@@ -220,18 +220,22 @@ object GeminiCardScannerService {
             }
         }
 
-        // If not found, look for 4-digit expiry following "VALID THRU" / "GOOD THRU" / "EXPIRES"
+        // If not found, look for expiry following "VALID THRU" / "GOOD THRU" / "EXPIRES"
         if (detectedExpiry.isBlank()) {
-            val thruRegex = Regex("""(?:THRU|GOOD|EXP|EXPIRES|VALID)[\s:]*([01]\d)[/.\- ]*([2-3]\d)""", RegexOption.IGNORE_CASE)
+            val thruRegex = Regex("""(?:THRU|GOOD|EXP|EXPIRES|VALID)[\s:]*(0[1-9]|1[0-2])\s*[/.\- ]\s*(?:20)?([2-4]\d)\b""", RegexOption.IGNORE_CASE)
             val match = thruRegex.find(rawFullText)
             if (match != null) {
                 val mm = match.groupValues[1]
                 val yy = match.groupValues[2]
-                if (mm.toIntOrNull() in 1..12) {
-                    detectedExpiry = "$mm/$yy"
-                }
+                detectedExpiry = "$mm/$yy"
             }
         }
+
+        // ==========================================
+        // 2B. EXTRACT EXPLICITLY LABELED CVV / CVC (e.g. on virtual card screenshots)
+        // ==========================================
+        val cvvRegex = Regex("""\b(?:CVV|CVC|CID|SECURITY\s*CODE)\s*[:#\-]?\s*(\d{3,4})\b""", RegexOption.IGNORE_CASE)
+        val detectedCvv = cvvRegex.find(rawFullText)?.groupValues?.getOrNull(1) ?: ""
 
         // ==========================================
         // 3. EXTRACT BANK / ISSUING INSTITUTION
@@ -362,7 +366,7 @@ object GeminiCardScannerService {
             cardholderName = detectedCardholder,
             cardNumber = detectedNumber,
             expiryDate = detectedExpiry,
-            cvv = "",
+            cvv = detectedCvv,
             cardType = detectedType,
             category = "PAYMENT",
             bankOrIssuer = detectedBank,
@@ -483,6 +487,7 @@ object GeminiCardScannerService {
             } else onDeviceCard.cardholderName
 
             val finalExpiry = if (geminiCard.expiryDate.isNotBlank()) geminiCard.expiryDate else onDeviceCard.expiryDate
+            val finalCvv = if (geminiCard.cvv.isNotBlank()) geminiCard.cvv else onDeviceCard.cvv
             val panBin = CardBinLookupEngine.lookup(finalPan)
             val finalBank = when {
                 geminiCard.bankOrIssuer.isNotBlank() && !CardBinLookupEngine.isGenericNfcBank(geminiCard.bankOrIssuer) -> geminiCard.bankOrIssuer
@@ -496,6 +501,7 @@ object GeminiCardScannerService {
                 cardNumber = finalPan,
                 cardholderName = finalHolder,
                 expiryDate = finalExpiry,
+                cvv = finalCvv,
                 bankOrIssuer = finalBank,
                 cardType = finalCardType,
                 notes = "Scanned using Gemini 3.5 Flash & Google ML Kit OCR"

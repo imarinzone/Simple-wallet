@@ -1,4 +1,9 @@
 <resources>
     <string name="app_name">One Wallet</string>
+    <string name="share_card_image_label">Add Card to One Wallet</string>
+    <string name="shared_image_scanning">Extracting card details from shared image…</string>
+    <string name="shared_image_ready">Card details extracted from shared image</string>
+    <string name="shared_image_load_error">Unable to open the shared image. Please try another photo.</string>
 </resources>
+
 

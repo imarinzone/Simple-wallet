@@ -76,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,10 +87,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -99,6 +102,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ai.GeminiCardScannerService
 import com.example.ai.ScanResult
 import com.example.data.CardArtDesign
@@ -106,14 +110,18 @@ import com.example.data.CardArtOnlineService
 import com.example.data.CardBinLookupEngine
 import com.example.data.CardEntity
 import com.example.data.PaymentNetwork
+import com.example.data.SharedImageHelper
 import com.example.security.HapticsHelper
+import com.example.ui.SharedCardImage
 import com.example.ui.components.BinDetectionBanner
 import com.example.ui.components.CameraXCardScannerView
 import com.example.ui.components.CreditCardItem
 import com.example.ui.theme.BitmapPaletteExtractor
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Visual transformation that displays payment card numbers in 4-digit groups (e.g. 1234 5678 9012 3456)
@@ -193,6 +201,8 @@ fun ScanCardScreen(
     onNavigateBack: () -> Unit,
     onCardSaved: (CardEntity) -> Unit,
     initialManualMode: Boolean = false,
+    sharedImage: SharedCardImage? = null,
+    onClearSharedImage: (Long) -> Unit = {},
     isOnlineCardArtEnabled: Boolean = false,
     onEnableOnlineCardArt: () -> Unit = {},
     haptics: HapticsHelper? = null,
@@ -202,8 +212,10 @@ fun ScanCardScreen(
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager: ClipboardManager = LocalClipboardManager.current
 
-    var selectedTab by remember { mutableStateOf(if (initialManualMode) 1 else 0) } // 0 = Camera Scan, 1 = Manual Entry
+    var selectedTab by remember { mutableStateOf(if (initialManualMode && sharedImage == null) 1 else 0) } // 0 = Camera Scan, 1 = Manual Entry
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isFromSharedImage by remember { mutableStateOf(sharedImage != null) }
+    var lastProcessedSharedId by remember { mutableStateOf<Long?>(null) }
     var isAnalyzing by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("") }
 
@@ -362,23 +374,83 @@ fun ScanCardScreen(
         }
     }
 
+    fun saveCurrentCard() {
+        val finalExpiry = if (selectedCategoryType == CardCategoryType.PAYMENT && rawExpiryDigits.length >= 4) {
+            "${rawExpiryDigits.take(2)}/${rawExpiryDigits.drop(2)}"
+        } else rawExpiryDigits
+
+        val newCard = CardEntity(
+            title = title.ifBlank {
+                when (selectedCategoryType) {
+                    CardCategoryType.RC_CARD -> "Vehicle Registration"
+                    CardCategoryType.ID_CARD -> "ID Card"
+                    CardCategoryType.VOUCHER -> "Voucher"
+                    CardCategoryType.MISC -> "Card"
+                    else -> "${bankOrIssuer.ifBlank { currentCardType }} Card"
+                }
+            },
+            cardholderName = cardholderName.uppercase(),
+            cardNumber = rawCardNumber,
+            expiryDate = finalExpiry,
+            cvv = cvv,
+            cardType = currentCardType,
+            category = selectedCategoryType.category,
+            bankOrIssuer = bankOrIssuer,
+            themeColorHex = selectedHex,
+            gradientEndHex = secondaryHex,
+            cardArtUrl = cardArtUrl,
+            notes = when {
+                isFromSharedImage -> "Added from shared gallery image"
+                capturedBitmap != null -> "Scanned with card OCR"
+                else -> "Added manually"
+            },
+            scannedVia = when {
+                isFromSharedImage -> "GALLERY_SHARE"
+                capturedBitmap != null -> "CAMERA_AI"
+                else -> "MANUAL"
+            },
+            createdAt = System.currentTimeMillis()
+        )
+        haptics?.success()
+        onCardSaved(newCard)
+    }
+
+    // Automatically show & scan any image shared directly into One Wallet from a gallery
+    LaunchedEffect(sharedImage?.requestId) {
+        if (sharedImage != null && sharedImage.requestId != lastProcessedSharedId) {
+            lastProcessedSharedId = sharedImage.requestId
+            isFromSharedImage = true
+            selectedTab = 0
+            selectedCategoryType = CardCategoryType.PAYMENT
+            title = ""
+            cardholderName = ""
+            rawCardNumber = ""
+            rawExpiryDigits = ""
+            cvv = ""
+            bankOrIssuer = ""
+            cardArtUrl = ""
+            hasUserSelectedNetwork = false
+            hasUserEditedBank = false
+            hasUserPickedColor = false
+            lastAutoFilledBank = ""
+            processImage(sharedImage.bitmap)
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val source = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                        decoder.isMutableRequired = true
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            coroutineScope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    SharedImageHelper.decodeBitmapSafely(context, uri)
                 }
-                processImage(bitmap)
-            } catch (e: Exception) {
-                statusText = "Error reading photo"
+                if (bitmap != null) {
+                    isFromSharedImage = false
+                    processImage(bitmap)
+                } else {
+                    statusText = "Error reading photo"
+                }
             }
         }
     }
@@ -388,7 +460,11 @@ fun ScanCardScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (selectedTab == 0) "Scan Card" else "Add Card",
+                        text = when {
+                            isFromSharedImage && capturedBitmap != null -> "Shared Card"
+                            selectedTab == 0 -> "Scan Card"
+                            else -> "Add Card"
+                        },
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -396,6 +472,25 @@ fun ScanCardScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (capturedBitmap != null && !isAnalyzing) {
+                        TextButton(
+                            onClick = { saveCurrentCard() },
+                            modifier = Modifier.testTag("top_save_card_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Save",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -522,11 +617,51 @@ fun ScanCardScreen(
                         Text("Choose from Photos", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     }
                 } else {
-                    // Captured image preview
+                    if (isFromSharedImage) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("shared_image_banner"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isAnalyzing) Icons.Default.AutoAwesome else Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = if (isAnalyzing) {
+                                        stringResource(R.string.shared_image_scanning)
+                                    } else {
+                                        stringResource(R.string.shared_image_ready)
+                                    },
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    // Captured / shared image preview
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp),
+                            .height(210.dp),
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = androidx.compose.foundation.BorderStroke(
@@ -537,7 +672,8 @@ fun ScanCardScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Image(
                                 bitmap = capturedBitmap!!.asImageBitmap(),
-                                contentDescription = "Card Photo",
+                                contentDescription = if (isFromSharedImage) "Shared Card Image" else "Card Photo",
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(20.dp))
@@ -554,7 +690,7 @@ fun ScanCardScreen(
                                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                         Spacer(modifier = Modifier.height(12.dp))
                                         Text(
-                                            text = "Scanning card...",
+                                            text = if (isFromSharedImage) "Extracting card details..." else "Scanning card...",
                                             color = Color.White,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold
@@ -571,12 +707,18 @@ fun ScanCardScreen(
                         onClick = {
                             haptics?.cardSelect()
                             capturedBitmap = null
+                            isFromSharedImage = false
                             statusText = ""
+                            sharedImage?.requestId?.let { onClearSharedImage(it) }
                         }
                     ) {
                         Icon(imageVector = Icons.Default.Refresh, contentDescription = "Retake", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retake Photo", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isFromSharedImage) "Choose Another Photo" else "Retake Photo",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
@@ -1205,38 +1347,7 @@ fun ScanCardScreen(
 
                 // Save Card Button
                 ElevatedButton(
-                    onClick = {
-                        val finalExpiry = if (selectedCategoryType == CardCategoryType.PAYMENT && rawExpiryDigits.length >= 4) {
-                            "${rawExpiryDigits.take(2)}/${rawExpiryDigits.drop(2)}"
-                        } else rawExpiryDigits
-
-                        val newCard = CardEntity(
-                            title = title.ifBlank {
-                                when (selectedCategoryType) {
-                                    CardCategoryType.RC_CARD -> "Vehicle Registration"
-                                    CardCategoryType.ID_CARD -> "ID Card"
-                                    CardCategoryType.VOUCHER -> "Voucher"
-                                    CardCategoryType.MISC -> "Card"
-                                    else -> "${bankOrIssuer.ifBlank { currentCardType }} Card"
-                                }
-                            },
-                            cardholderName = cardholderName.uppercase(),
-                            cardNumber = rawCardNumber,
-                            expiryDate = finalExpiry,
-                            cvv = cvv,
-                            cardType = currentCardType,
-                            category = selectedCategoryType.category,
-                            bankOrIssuer = bankOrIssuer,
-                            themeColorHex = selectedHex,
-                            gradientEndHex = secondaryHex,
-                            cardArtUrl = cardArtUrl,
-                            notes = if (capturedBitmap != null) "Scanned with Gemini 3.1 Pro OCR" else "Added manually",
-                            scannedVia = if (capturedBitmap != null) "CAMERA_AI" else "MANUAL",
-                            createdAt = System.currentTimeMillis()
-                        )
-                        haptics?.success()
-                        onCardSaved(newCard)
-                    },
+                    onClick = { saveCurrentCard() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
