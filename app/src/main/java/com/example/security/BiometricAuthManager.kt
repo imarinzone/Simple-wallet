@@ -32,56 +32,22 @@ object BiometricAuthManager {
     }
 
     /**
-     * Prompts the Android system biometric dialog (fingerprint/face) with automatic
-     * fallback to the system screen lock PIN, pattern, or password.
+     * Launches Android's native system biometric dialog (fingerprint/face) with built-in
+     * system screen lock (PIN, pattern, or password) handled directly by the OS prompt.
+     *
+     * Note: [BiometricPrompt.AuthenticationCallback.onAuthenticationFailed] is intentionally
+     * non-terminal because the OS dialog remains open and notifies the user natively to retry.
      */
     fun promptBiometric(
         activity: FragmentActivity,
         title: String = "Unlock One Wallet",
-        subtitle: String = "Use your fingerprint or system screen lock to access your cards",
+        subtitle: String = "Verify with your fingerprint or screen lock",
         onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
-        authenticate(
-            activity = activity,
-            title = title,
-            subtitle = subtitle,
-            deviceCredentialOnly = false,
-            onSuccess = onSuccess,
-            onError = onError
-        )
-    }
-
-    /**
-     * Prompts the Android system PIN, pattern, or password screen lock directly.
-     */
-    fun promptSystemDeviceCredential(
-        activity: FragmentActivity,
-        title: String = "Unlock One Wallet",
-        subtitle: String = "Enter your phone's system PIN, pattern, or password",
-        onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
-        authenticate(
-            activity = activity,
-            title = title,
-            subtitle = subtitle,
-            deviceCredentialOnly = true,
-            onSuccess = onSuccess,
-            onError = onError
-        )
-    }
-
-    private fun authenticate(
-        activity: FragmentActivity,
-        title: String,
-        subtitle: String,
-        deviceCredentialOnly: Boolean,
-        onSuccess: () -> Unit,
-        onError: (String) -> Unit
+        onCanceled: () -> Unit = {},
+        onError: (String) -> Unit = {}
     ) {
         if (!isBiometricAvailable(activity)) {
-            onError("No system fingerprint or screen lock PIN is set on this device.")
+            onError("No system fingerprint or screen lock is set on this device.")
             return
         }
 
@@ -97,16 +63,17 @@ object BiometricAuthManager {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                    ) {
-                        onError(errString.toString())
+                    when (errorCode) {
+                        BiometricPrompt.ERROR_USER_CANCELED,
+                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                        BiometricPrompt.ERROR_CANCELED -> onCanceled()
+                        else -> onError(errString.toString())
                     }
                 }
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
-                    onError("Authentication failed. Please try again.")
+                    // OS BiometricPrompt stays open and shows native retry feedback
                 }
             }
         )
@@ -116,13 +83,10 @@ object BiometricAuthManager {
             .setSubtitle(subtitle)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val allowedAuthenticators = if (deviceCredentialOnly) {
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            } else {
+            promptInfoBuilder.setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_WEAK or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            }
-            promptInfoBuilder.setAllowedAuthenticators(allowedAuthenticators)
+            )
         } else {
             @Suppress("DEPRECATION")
             promptInfoBuilder.setDeviceCredentialAllowed(true)
@@ -131,7 +95,7 @@ object BiometricAuthManager {
         try {
             biometricPrompt.authenticate(promptInfoBuilder.build())
         } catch (e: Exception) {
-            Log.e("BiometricAuth", "Failed to authenticate: ${e.message}")
+            Log.e("BiometricAuth", "Failed to launch system biometric prompt: ${e.message}")
             onError(e.message ?: "System authentication failed to start")
         }
     }

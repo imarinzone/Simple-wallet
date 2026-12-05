@@ -284,13 +284,13 @@ fun SettingsScreen(
                     ListItem(
                         headlineContent = {
                             Text(
-                                text = "System Lock & Fingerprint",
+                                text = "Biometric Login",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         },
                         supportingContent = {
                             Text(
-                                text = "Require your phone's fingerprint or system PIN, pattern, or password to open One Wallet",
+                                text = "Automatically unlock with your phone's fingerprint or system screen lock. Stays unlocked for 30 seconds when switching apps, and locks immediately if your phone locks.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

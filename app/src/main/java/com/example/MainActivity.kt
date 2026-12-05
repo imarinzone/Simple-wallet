@@ -1,10 +1,18 @@
 package com.example
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -63,7 +71,6 @@ import com.example.nfc.NfcCardReaderManager
 import com.example.security.BiometricAuthManager
 import com.example.ui.AppScreen
 import com.example.ui.WalletViewModel
-import com.example.ui.components.BiometricLockOverlay
 import android.widget.Toast
 import com.example.ui.screens.AddCardChooserBottomSheet
 import com.example.ui.screens.CardDetailBottomSheet
@@ -82,12 +89,29 @@ import com.example.ui.theme.OneWalletTheme
 class MainActivity : FragmentActivity() {
     private lateinit var nfcManager: NfcCardReaderManager
     private lateinit var walletViewModel: WalletViewModel
+    private var isBiometricPromptInFlight: Boolean = false
+    private var suppressPromptUntilNextResume: Boolean = false
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && ::walletViewModel.isInitialized) {
+                walletViewModel.onDeviceLocked()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nfcManager = NfcCardReaderManager(this)
         walletViewModel = ViewModelProvider(this)[WalletViewModel::class.java]
         enableEdgeToEdge()
+
+        ContextCompat.registerReceiver(
+            this,
+            screenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         setContent {
             val themeMode by walletViewModel.themeMode.collectAsState()
@@ -105,7 +129,11 @@ class MainActivity : FragmentActivity() {
             ) {
                 MainAppContent(
                     activity = this@MainActivity,
-                    viewModel = walletViewModel
+                    viewModel = walletViewModel,
+                    onRequestBiometricAuth = {
+                        suppressPromptUntilNextResume = false
+                        maybeTriggerBiometricPrompt()
+                    }
                 )
             }
         }
@@ -124,6 +152,18 @@ class MainActivity : FragmentActivity() {
         if (::nfcManager.isInitialized) {
             nfcManager.enableForegroundDispatch(this)
         }
+        suppressPromptUntilNextResume = false
+        if (::walletViewModel.isInitialized) {
+            walletViewModel.onAppForegrounded(SystemClock.elapsedRealtime())
+            window.decorView.post { maybeTriggerBiometricPrompt() }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::walletViewModel.isInitialized) {
+            maybeTriggerBiometricPrompt()
+        }
     }
 
     override fun onPause() {
@@ -135,10 +175,68 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Automatically re-lock wallet when backgrounded if biometric lock is active
         if (::walletViewModel.isInitialized && walletViewModel.isBiometricEnabled.value) {
-            walletViewModel.lockWallet()
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            val isDeviceLockedOrScreenOff =
+                (powerManager?.isInteractive == false) ||
+                    (keyguardManager?.isKeyguardLocked == true) ||
+                    (keyguardManager?.isDeviceLocked == true)
+
+            walletViewModel.onAppBackgrounded(
+                elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff
+            )
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try {
+            unregisterReceiver(screenOffReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Receiver was already unregistered
+        }
+    }
+
+    private fun maybeTriggerBiometricPrompt() {
+        if (!::walletViewModel.isInitialized) return
+        if (!walletViewModel.isBiometricEnabled.value || !walletViewModel.isLocked.value) return
+        if (isBiometricPromptInFlight || suppressPromptUntilNextResume) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+
+        if (!BiometricAuthManager.isBiometricAvailable(this)) {
+            walletViewModel.toggleBiometricEnabled(false)
+            return
+        }
+
+        isBiometricPromptInFlight = true
+        BiometricAuthManager.promptBiometric(
+            activity = this,
+            title = "Unlock One Wallet",
+            subtitle = "Verify with your fingerprint or screen lock",
+            onSuccess = {
+                isBiometricPromptInFlight = false
+                suppressPromptUntilNextResume = false
+                if (walletViewModel.isHapticsEnabled.value) {
+                    walletViewModel.haptics.success()
+                }
+                walletViewModel.unlockWallet()
+            },
+            onCanceled = {
+                isBiometricPromptInFlight = false
+                suppressPromptUntilNextResume = true
+                moveTaskToBack(true)
+            },
+            onError = { err ->
+                isBiometricPromptInFlight = false
+                suppressPromptUntilNextResume = true
+                if (err.isNotBlank()) {
+                    Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+                }
+                moveTaskToBack(true)
+            }
+        )
     }
 
     private fun processIncomingIntent(intent: Intent) {
@@ -174,7 +272,8 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun MainAppContent(
     activity: FragmentActivity,
-    viewModel: WalletViewModel
+    viewModel: WalletViewModel,
+    onRequestBiometricAuth: () -> Unit = {}
 ) {
     val cards by viewModel.cards.collectAsState()
     val currentScreen by viewModel.currentScreen.collectAsState()
@@ -187,7 +286,6 @@ fun MainAppContent(
     val hapticSensitivity by viewModel.hapticSensitivity.collectAsState()
     val scannedPhysicalCard by viewModel.scannedPhysicalCard.collectAsState()
     val pendingSharedImage by viewModel.pendingSharedImage.collectAsState()
-    val showLockSuggestionDialog by viewModel.showLockSuggestionDialog.collectAsState()
     val isOnlineCardArtEnabled by viewModel.isOnlineCardArtEnabled.collectAsState()
     val selectedCardForEdit by viewModel.selectedCardForEdit.collectAsState()
     val selectedCardForDetail by viewModel.selectedCardForDetail.collectAsState()
@@ -200,7 +298,6 @@ fun MainAppContent(
 
     var showAddCardChooser by remember { mutableStateOf(false) }
     var startInManualMode by remember { mutableStateOf(false) }
-    var biometricErrorMessage by remember { mutableStateOf<String?>(null) }
 
     val haptics = if (isHapticsEnabled) viewModel.haptics else null
 
@@ -216,40 +313,11 @@ fun MainAppContent(
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (isLocked && isBiometricEnabled) {
-            // Absolute Security Shield: Cards are hidden behind Android system fingerprint / system PIN
-            BiometricLockOverlay(
-                onTriggerSystemBiometric = {
-                    BiometricAuthManager.promptBiometric(
-                        activity = activity,
-                        title = "Unlock One Wallet",
-                        subtitle = "Verify fingerprint or system screen lock to view your cards",
-                        onSuccess = {
-                            haptics?.success()
-                            biometricErrorMessage = null
-                            viewModel.unlockWallet()
-                        },
-                        onError = { err ->
-                            biometricErrorMessage = err
-                        }
-                    )
-                },
-                onTriggerSystemPin = {
-                    BiometricAuthManager.promptSystemDeviceCredential(
-                        activity = activity,
-                        title = "Unlock One Wallet",
-                        subtitle = "Enter your phone's system PIN, pattern, or password",
-                        onSuccess = {
-                            haptics?.success()
-                            biometricErrorMessage = null
-                            viewModel.unlockWallet()
-                        },
-                        onError = { err ->
-                            biometricErrorMessage = err
-                        }
-                    )
-                },
-                biometricError = biometricErrorMessage,
-                haptics = haptics
+            // Privacy shield only: Android's native BiometricPrompt handles fingerprint & system PIN directly
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
             )
         } else {
             // Cards are ONLY visible and interactive after successful biometric verification
@@ -284,6 +352,7 @@ fun MainAppContent(
                         },
                         onLockWallet = {
                             viewModel.lockWallet()
+                            onRequestBiometricAuth()
                         },
                         onDeleteCard = {
                             viewModel.deleteCard(it)
@@ -402,86 +471,6 @@ fun MainAppContent(
                         viewModel.navigateTo(AppScreen.SCAN_CAMERA)
                     },
                     haptics = haptics
-                )
-            }
-
-            // First-load opt-in suggestion dialog: enable Android system fingerprint & screen lock
-            if (showLockSuggestionDialog) {
-                AlertDialog(
-                    onDismissRequest = { viewModel.dismissLockSuggestion() },
-                    icon = {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Fingerprint,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    },
-                    title = {
-                        Text(
-                            text = "Enable App Lock?",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "Protect your cards using your phone's fingerprint or system screen lock (PIN, pattern, or password).",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                if (!BiometricAuthManager.isBiometricAvailable(activity)) {
-                                    Toast.makeText(
-                                        activity,
-                                        "Set up a fingerprint or screen lock in Android Settings first.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    viewModel.dismissLockSuggestion()
-                                } else {
-                                    BiometricAuthManager.promptBiometric(
-                                        activity = activity,
-                                        title = "Enable One Wallet Lock",
-                                        subtitle = "Confirm with your fingerprint or system screen lock",
-                                        onSuccess = {
-                                            viewModel.enableLockFromSuggestion()
-                                        },
-                                        onError = { err ->
-                                            Toast.makeText(activity, err, Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Enable Lock", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = { viewModel.dismissLockSuggestion() }
-                        ) {
-                            Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(22.dp)
                 )
             }
 

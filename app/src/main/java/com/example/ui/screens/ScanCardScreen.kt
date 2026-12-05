@@ -455,6 +455,31 @@ fun ScanCardScreen(
         }
     }
 
+    var isSavingGalleryArt by remember { mutableStateOf(false) }
+
+    val galleryArtPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isSavingGalleryArt = true
+            coroutineScope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    SharedImageHelper.saveCardArtToInternalStorage(context, uri)
+                }
+                isSavingGalleryArt = false
+                if (saved != null) {
+                    cardArtUrl = saved.fileUriString
+                    selectedHex = saved.primaryHex
+                    secondaryHex = saved.secondaryHex
+                    hasUserPickedColor = true
+                    haptics?.success()
+                } else {
+                    statusText = "Unable to load selected card artwork"
+                }
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -875,7 +900,7 @@ fun ScanCardScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // ================= AUTHENTIC WEB CARD ARTWORK SECTION =================
+                // ================= CARD ARTWORK SECTION =================
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -883,14 +908,14 @@ fun ScanCardScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.Language,
+                            imageVector = Icons.Default.PhotoLibrary,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Official Card Artwork",
+                            text = "Card Artwork",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -912,6 +937,40 @@ fun ScanCardScreen(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
+
+                FilledTonalButton(
+                    onClick = {
+                        haptics?.cardSelect()
+                        galleryArtPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isSavingGalleryArt,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("scan_pick_gallery_art_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    if (isSavingGalleryArt) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Applying Gallery Art…", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Choose Card Art from Gallery", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
                     onClick = {

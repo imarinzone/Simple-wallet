@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,12 +41,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -84,10 +91,13 @@ import com.example.data.CardArtOnlineService
 import com.example.data.CardBinLookupEngine
 import com.example.data.CardEntity
 import com.example.data.PaymentNetwork
+import com.example.data.SharedImageHelper
 import com.example.security.HapticsHelper
 import com.example.ui.components.BinDetectionBanner
 import com.example.ui.components.CreditCardItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Dedicated Full-Page Screen for editing an existing card and managing its official artwork.
@@ -109,6 +119,7 @@ fun EditCardScreen(
     // Hardware & Gesture Back Handler to safely return to wallet
     BackHandler(onBack = onDismiss)
 
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
 
@@ -161,6 +172,30 @@ fun EditCardScreen(
                 category = catFilter
             )
             isSearchingArt = false
+        }
+    }
+
+    var isSavingGalleryArt by remember { mutableStateOf(false) }
+
+    val galleryArtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isSavingGalleryArt = true
+            coroutineScope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    SharedImageHelper.saveCardArtToInternalStorage(context, uri)
+                }
+                isSavingGalleryArt = false
+                if (saved != null) {
+                    cardArtUrl = saved.fileUriString
+                    themeColorHex = saved.primaryHex
+                    gradientEndHex = saved.secondaryHex
+                    haptics?.success()
+                } else {
+                    Toast.makeText(context, "Unable to load selected card artwork.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -299,7 +334,7 @@ fun EditCardScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // ================= 2. OFFICIAL CARD ARTWORK SECTION =================
+            // ================= 2. CARD ARTWORK SECTION =================
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,14 +342,14 @@ fun EditCardScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Default.Language,
+                        imageVector = Icons.Default.PhotoLibrary,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Official Card Artwork",
+                        text = "Card Artwork",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -345,12 +380,47 @@ fun EditCardScreen(
                         }
                     ) {
                         Text(
-                            text = if (showArtPickerSection) "Hide Gallery" else "Show Gallery",
+                            text = if (showArtPickerSection) "Hide Catalog" else "Online Catalog",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Always allow picking custom card art directly from phone gallery (works offline, zero storage permissions)
+            FilledTonalButton(
+                onClick = {
+                    haptics?.cardSelect()
+                    galleryArtLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = !isSavingGalleryArt,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("edit_pick_gallery_art_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (isSavingGalleryArt) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Applying Gallery Art…", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Choose Card Art from Gallery", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
             }
 

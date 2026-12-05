@@ -9,16 +9,27 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.content.IntentCompat
+import com.example.ui.theme.BitmapPaletteExtractor
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+data class SavedCardArtResult(
+    val fileUriString: String,
+    val primaryHex: String,
+    val secondaryHex: String
+)
+
 /**
  * Safely extracts and decodes images shared into One Wallet from any Android gallery,
- * Google Photos, file manager, or messaging app via ACTION_SEND / ACTION_SEND_MULTIPLE.
+ * Google Photos, file manager, or messaging app via ACTION_SEND / ACTION_SEND_MULTIPLE,
+ * and persists user-selected gallery card artwork locally inside app storage.
  */
 object SharedImageHelper {
     private const val TAG = "SharedImageHelper"
     private const val DEFAULT_MAX_DIMENSION = 1600
+    private const val CARD_ART_DIR = "card_art"
 
     /**
      * Extracts the shared image [Uri] from an incoming [Intent.ACTION_SEND] or
@@ -45,6 +56,36 @@ object SharedImageHelper {
                     ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             }
             else -> null
+        }
+    }
+
+    /**
+     * Copies a user-picked gallery photo into private app storage so it persists across
+     * app restarts without needing broad storage permissions, and extracts matching card colors.
+     */
+    fun saveCardArtToInternalStorage(
+        context: Context,
+        sourceUri: Uri,
+        maxDimension: Int = 1400
+    ): SavedCardArtResult? {
+        val bitmap = decodeBitmapSafely(context, sourceUri, maxDimension) ?: return null
+        return try {
+            val palette = BitmapPaletteExtractor.extractPalette(bitmap)
+            val artDir = File(context.filesDir, CARD_ART_DIR).apply {
+                if (!exists()) mkdirs()
+            }
+            val outputFile = File(artDir, "card_art_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outputFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            SavedCardArtResult(
+                fileUriString = Uri.fromFile(outputFile).toString(),
+                primaryHex = palette.vibrantHex,
+                secondaryHex = palette.secondaryHex
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to persist gallery card art: ${e.message}")
+            null
         }
     }
 

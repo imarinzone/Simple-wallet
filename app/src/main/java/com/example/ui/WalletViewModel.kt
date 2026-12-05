@@ -12,6 +12,7 @@ import com.example.data.AppUpdateService
 import com.example.data.CardEntity
 import com.example.data.SharedImageHelper
 import com.example.data.WalletRepository
+import com.example.security.BiometricAuthManager
 import com.example.security.HapticSensitivity
 import com.example.security.HapticsHelper
 import com.example.ui.components.LeatherFinish
@@ -63,19 +64,22 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedCardForDetail = MutableStateFlow<CardEntity?>(null)
     val selectedCardForDetail: StateFlow<CardEntity?> = _selectedCardForDetail.asStateFlow()
 
-    // Finger lock and app lock are strictly OPT-IN (default false).
-    private val _isBiometricEnabled = MutableStateFlow(prefs.getBoolean("pref_biometric_enabled", false))
+    // Biometric login is automatically enabled when the device has fingerprint/screen lock set,
+    // unless the user has explicitly turned it off in Settings.
+    private val initialBiometricEnabled: Boolean = if (prefs.contains("pref_biometric_enabled")) {
+        prefs.getBoolean("pref_biometric_enabled", false)
+    } else {
+        BiometricAuthManager.isBiometricAvailable(application)
+    }
+
+    private val _isBiometricEnabled = MutableStateFlow(initialBiometricEnabled)
     val isBiometricEnabled: StateFlow<Boolean> = _isBiometricEnabled.asStateFlow()
 
-    private val _isLocked = MutableStateFlow(prefs.getBoolean("pref_biometric_enabled", false))
+    private val _isLocked = MutableStateFlow(initialBiometricEnabled)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
-    private val _hasSuggestedLock = MutableStateFlow(prefs.getBoolean("pref_has_suggested_lock", false))
-    val hasSuggestedLock: StateFlow<Boolean> = _hasSuggestedLock.asStateFlow()
-
-    // Show suggestion only when app is loaded for the very first time and lock is not yet enabled
-    private val _showLockSuggestionDialog = MutableStateFlow(!_hasSuggestedLock.value && !_isBiometricEnabled.value)
-    val showLockSuggestionDialog: StateFlow<Boolean> = _showLockSuggestionDialog.asStateFlow()
+    private var backgroundedAtElapsedMs: Long? = null
+    private var lockedByDeviceScreenOff: Boolean = false
 
     private val _themeMode = MutableStateFlow(
         try {
@@ -224,7 +228,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
                 _selectedCardForDetail.value = null
                 _selectedCardForEdit.value = null
                 _scannedPhysicalCard.value = null
-                _showLockSuggestionDialog.value = false
                 _currentScreen.value = AppScreen.SCAN_CAMERA
                 haptics.cardSelect()
             } else {
@@ -262,6 +265,8 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun unlockWallet() {
         _isLocked.value = false
         _isWalletOpen.value = true
+        backgroundedAtElapsedMs = null
+        lockedByDeviceScreenOff = false
     }
 
     fun lockWallet() {
@@ -271,19 +276,51 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun dismissLockSuggestion() {
-        _showLockSuggestionDialog.value = false
-        _hasSuggestedLock.value = true
-        prefs.edit().putBoolean("pref_has_suggested_lock", true).apply()
+    /**
+     * Called when the activity moves to the background (e.g. user switched apps or opened Photo Picker).
+     * If the phone itself is locked or screen is off, locks immediately with zero buffer;
+     * otherwise records the monotonic timestamp for the 30-second unlock grace period.
+     */
+    fun onAppBackgrounded(elapsedRealtimeMs: Long, isDeviceLockedOrScreenOff: Boolean) {
+        if (!_isBiometricEnabled.value) return
+        if (isDeviceLockedOrScreenOff) {
+            onDeviceLocked()
+        } else if (!_isLocked.value && backgroundedAtElapsedMs == null) {
+            backgroundedAtElapsedMs = elapsedRealtimeMs
+        }
     }
 
-    fun enableLockFromSuggestion() {
-        _isBiometricEnabled.value = true
-        prefs.edit().putBoolean("pref_biometric_enabled", true).apply()
-        _showLockSuggestionDialog.value = false
-        _hasSuggestedLock.value = true
-        prefs.edit().putBoolean("pref_has_suggested_lock", true).apply()
-        haptics.success()
+    /**
+     * Called immediately when the device screen turns off or the phone locks,
+     * bypassing the 30-second app-switch buffer.
+     */
+    fun onDeviceLocked() {
+        if (!_isBiometricEnabled.value) return
+        lockedByDeviceScreenOff = true
+        backgroundedAtElapsedMs = null
+        lockWallet()
+    }
+
+    /**
+     * Called when returning to One Wallet. Keeps the app unlocked if returning within
+     * [UNLOCK_GRACE_PERIOD_MS] (30s) and the phone was not locked in the meantime.
+     */
+    fun onAppForegrounded(elapsedRealtimeMs: Long) {
+        if (!_isBiometricEnabled.value) {
+            _isLocked.value = false
+            backgroundedAtElapsedMs = null
+            lockedByDeviceScreenOff = false
+            return
+        }
+        if (lockedByDeviceScreenOff) {
+            lockWallet()
+        } else {
+            val bgTime = backgroundedAtElapsedMs
+            if (bgTime != null && (elapsedRealtimeMs - bgTime) >= UNLOCK_GRACE_PERIOD_MS) {
+                lockWallet()
+            }
+        }
+        backgroundedAtElapsedMs = null
     }
 
     fun saveCard(card: CardEntity) {
@@ -337,7 +374,13 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         prefs.edit().putBoolean("pref_biometric_enabled", enabled).apply()
         if (!enabled) {
             _isLocked.value = false
+            backgroundedAtElapsedMs = null
+            lockedByDeviceScreenOff = false
         }
+    }
+
+    companion object {
+        const val UNLOCK_GRACE_PERIOD_MS = 30_000L
     }
 
     fun toggleHaptics(enabled: Boolean) {
