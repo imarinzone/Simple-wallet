@@ -4,6 +4,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -18,14 +20,17 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,6 +66,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -88,14 +94,18 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -115,17 +125,20 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,7 +148,9 @@ import com.example.security.HapticsHelper
 import com.example.ui.components.CreditCardItem
 import com.example.ui.components.LeatherFinish
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -263,6 +278,8 @@ fun WalletHomeScreen(
     var showMenu by remember { mutableStateOf(false) }
     var cardToDelete by remember { mutableStateOf<CardEntity?>(null) }
     var selectedCardId by remember { mutableStateOf<Long?>(null) }
+    var isReorderingCard by remember { mutableStateOf(false) }
+    var reorderingPosition by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     // Clear selection if the selected card was deleted
     LaunchedEffect(cards, selectedCardId) {
@@ -284,15 +301,80 @@ fun WalletHomeScreen(
     val showAllSlideThresholdPx = with(density) { 88.dp.toPx() }
     val showAllImmediateThresholdPx = with(density) { 132.dp.toPx() }
 
-    // Ensure the add-card drawer collapses immediately whenever a card is selected
-    LaunchedEffect(isCardSelected) {
-        if (isCardSelected) {
-            addCardDragOffset.snapTo(0f)
+    var scrollBeforeSelection by remember { mutableIntStateOf(0) }
+    var wasCardSelected by remember { mutableStateOf(false) }
+    var scrollViewportHeightPx by remember { mutableIntStateOf(0) }
+    var detailsCardHeightPx by remember { mutableIntStateOf(0) }
+
+    // Smoothly auto-scroll down to reveal card details on select, and scroll back when out of focus
+    LaunchedEffect(selectedCardId) {
+        val activeSelectedId = selectedCardId
+        val selectedIdx = if (activeSelectedId != null) {
+            cards.indexOfFirst { it.id == activeSelectedId }
         } else {
+            -1
+        }
+
+        if (selectedIdx >= 0) {
+            if (!wasCardSelected) {
+                scrollBeforeSelection = mainScrollState.value
+                wasCardSelected = true
+            }
+            addCardDragOffset.snapTo(0f)
+
+            // Wait briefly for card details panel to start expanding
+            delay(150)
+            val estimatedDetailsAndFooterPx = if (detailsCardHeightPx > 0) {
+                detailsCardHeightPx + with(density) { 128.dp.toPx() }.roundToInt()
+            } else {
+                with(density) { 500.dp.toPx() }.roundToInt()
+            }
+            val finalStackAndSpacersPx = with(density) {
+                (8.dp + 210.dp + (selectedIdx * 72).dp + 20.dp).toPx()
+            }.roundToInt()
+            val estimatedFinalMaxScroll = if (scrollViewportHeightPx > 0) {
+                (finalStackAndSpacersPx + estimatedDetailsAndFooterPx - scrollViewportHeightPx).coerceAtLeast(0)
+            } else {
+                mainScrollState.maxValue
+            }
+            val firstTarget = min(mainScrollState.maxValue, estimatedFinalMaxScroll)
+            if (!mainScrollState.isScrollInProgress && firstTarget != mainScrollState.value) {
+                mainScrollState.animateScrollTo(
+                    value = firstTarget,
+                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                )
+            }
+
+            // Once expansion and stack animations finish settling, align smoothly to the full details view
+            delay(220)
+            val settledTarget = mainScrollState.maxValue
+            if (!mainScrollState.isScrollInProgress && abs(settledTarget - mainScrollState.value) > 4) {
+                mainScrollState.animateScrollTo(
+                    value = settledTarget,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                )
+            }
+        } else if (wasCardSelected) {
+            wasCardSelected = false
             bottomOverscrollUpPx = 0f
             hasTriggeredOverscrollHaptic = false
-            if (mainScrollState.value > 0) {
-                mainScrollState.animateScrollTo(0)
+
+            val immediateRestore = scrollBeforeSelection.coerceIn(0, mainScrollState.maxValue)
+            if (mainScrollState.value != immediateRestore) {
+                mainScrollState.animateScrollTo(
+                    value = immediateRestore,
+                    animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+                )
+            }
+            if (scrollBeforeSelection > immediateRestore) {
+                delay(240)
+                val finalRestore = scrollBeforeSelection.coerceIn(0, mainScrollState.maxValue)
+                if (!mainScrollState.isScrollInProgress && mainScrollState.value != finalRestore) {
+                    mainScrollState.animateScrollTo(
+                        value = finalRestore,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    )
+                }
             }
         }
     }
@@ -376,8 +458,9 @@ fun WalletHomeScreen(
         }
     }
 
-    // Show the half-visible plus sign on home screen ONLY when no card is selected for details
-    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null
+    // Show the half-visible plus sign on home screen ONLY when no card is selected or being reordered
+    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null && !isReorderingCard
+    val currentIsReordering by rememberUpdatedState(isReorderingCard)
 
     Box(
         modifier = modifier
@@ -393,16 +476,22 @@ fun WalletHomeScreen(
                     val startedWhileOpen = addCardDragOffset.value > 130f
 
                     while (true) {
+                        if (currentIsReordering) break
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                        if (!change.pressed || currentIsReordering) break
 
                         val delta = change.positionChange()
                         totalDragY += delta.y
                         totalDragX += delta.x
 
+                        // If the user is holding still (long-press to reorder a card), yield completely
+                        if (!isDraggingVertical && !startedWhileOpen && (change.uptimeMillis - down.uptimeMillis) > 250L) {
+                            break
+                        }
+
                         // Allow dragging up to expand the plus sign, or dragging down when expanded to collapse it
-                        if (!isDraggingVertical && abs(totalDragY) > 10f && abs(totalDragY) > abs(totalDragX) * 1.1f) {
+                        if (!isDraggingVertical && abs(totalDragY) > 12f && abs(totalDragY) > abs(totalDragX) * 1.15f) {
                             if ((!startedWhileOpen && totalDragY < 0f) || (startedWhileOpen && totalDragY > 0f)) {
                                 isDraggingVertical = true
                             }
@@ -583,8 +672,13 @@ fun WalletHomeScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            scrollViewportHeightPx = size.height
+                        }
+                    }
                     .nestedScroll(slideUpToShowAllConnection)
-                    .verticalScroll(mainScrollState)
+                    .verticalScroll(mainScrollState, enabled = !isReorderingCard)
             ) {
                 if (cards.isEmpty()) {
                     // Material 3 Expressive Empty Wallet State
@@ -672,9 +766,62 @@ fun WalletHomeScreen(
                         onEditCard = onEditCard,
                         onDeleteCard = { card -> cardToDelete = card },
                         onReorderCards = onReorderCards,
+                        onDetailsHeightChanged = { heightPx ->
+                            if (heightPx > 0) {
+                                detailsCardHeightPx = heightPx
+                            }
+                        },
+                        onReorderingChanged = { active, pos ->
+                            isReorderingCard = active
+                            reorderingPosition = pos
+                        },
+                        scrollState = mainScrollState,
+                        viewportHeightPx = scrollViewportHeightPx,
                         slideUpProgress = (bottomOverscrollUpPx / showAllSlideThresholdPx).coerceIn(0f, 1f),
                         haptics = haptics
                     )
+                }
+            }
+        }
+
+        // Subtle floating reorder slot indicator pill while holding & moving a card
+        AnimatedVisibility(
+            visible = isReorderingCard && reorderingPosition != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp)
+                .zIndex(2000f)
+        ) {
+            val pos = reorderingPosition
+            if (pos != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.testTag("card_reorder_position_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapVert,
+                            contentDescription = "Reordering card",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Position ${pos.first} of ${pos.second}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
             }
         }
@@ -1016,6 +1163,10 @@ private fun VerticalStackedCardsView(
     onEditCard: (CardEntity) -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
     onReorderCards: (List<CardEntity>) -> Unit = {},
+    onDetailsHeightChanged: (Int) -> Unit = {},
+    onReorderingChanged: (Boolean, Pair<Int, Int>?) -> Unit = { _, _ -> },
+    scrollState: ScrollState? = null,
+    viewportHeightPx: Int = 0,
     slideUpProgress: Float = 0f,
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
@@ -1023,10 +1174,88 @@ private fun VerticalStackedCardsView(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val smoothSlideEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val primaryHighlightColor = MaterialTheme.colorScheme.primary
 
-    var orderedCards by remember(cards) { mutableStateOf(cards) }
+    var orderedCards by remember { mutableStateOf(cards) }
     var draggingCardId by remember { mutableStateOf<Long?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var settlingCardId by remember { mutableStateOf<Long?>(null) }
+    var dragStartSlotYPx by remember { mutableFloatStateOf(0f) }
+    var totalDragOffsetY by remember { mutableFloatStateOf(0f) }
+    var rawDragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragTiltDegrees by remember { mutableFloatStateOf(0f) }
+    val settleOffsetY = remember { Animatable(0f) }
+    val settleOffsetX = remember { Animatable(0f) }
+
+    // Keep local card list synced with database whenever not actively dragging
+    LaunchedEffect(cards, draggingCardId) {
+        if (draggingCardId == null) {
+            orderedCards = cards
+        }
+    }
+
+    // Auto-scroll smoothly when dragging a held card near the top or bottom viewport edge
+    LaunchedEffect(draggingCardId, viewportHeightPx) {
+        val activeDragId = draggingCardId ?: return@LaunchedEffect
+        val activeScroll = scrollState ?: return@LaunchedEffect
+        if (viewportHeightPx <= 0) return@LaunchedEffect
+
+        val stepPx = with(density) { 72.dp.toPx() }
+        val topSpacerPx = with(density) { 8.dp.toPx() }
+        val cardHeightPx = with(density) { 210.dp.toPx() }
+        val edgeZonePx = with(density) { 74.dp.toPx() }
+        val maxScrollSpeedPx = with(density) { 12.dp.toPx() }
+        val maxOvershootPx = with(density) { 44.dp.toPx() }
+
+        while (draggingCardId == activeDragId) {
+            val maxVisualY = (orderedCards.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
+            val visualSlotY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
+            val cardContentTop = topSpacerPx + visualSlotY
+            val cardViewportTop = cardContentTop - activeScroll.value
+            val cardViewportBottom = cardViewportTop + cardHeightPx
+
+            val scrollDelta = when {
+                cardViewportTop < edgeZonePx && activeScroll.canScrollBackward -> {
+                    val ratio = ((edgeZonePx - cardViewportTop) / edgeZonePx).coerceIn(0.2f, 1f)
+                    -(maxScrollSpeedPx * ratio)
+                }
+                cardViewportBottom > (viewportHeightPx - edgeZonePx) && activeScroll.canScrollForward -> {
+                    val ratio = ((cardViewportBottom - (viewportHeightPx - edgeZonePx)) / edgeZonePx).coerceIn(0.2f, 1f)
+                    (maxScrollSpeedPx * ratio)
+                }
+                else -> 0f
+            }
+
+            if (scrollDelta != 0f) {
+                val consumed = activeScroll.scrollBy(scrollDelta)
+                if (consumed != 0f) {
+                    totalDragOffsetY += consumed
+                    val updatedVisualY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
+                    var idx = orderedCards.indexOfFirst { it.id == activeDragId }
+                    while (idx >= 0 && idx < orderedCards.lastIndex && (updatedVisualY - (idx * stepPx)) > stepPx * 0.52f) {
+                        val updated = orderedCards.toMutableList()
+                        val moved = updated.removeAt(idx)
+                        idx += 1
+                        updated.add(idx, moved)
+                        orderedCards = updated
+                        haptics?.cardReorderTick()
+                        onReorderingChanged(true, (idx + 1) to updated.size)
+                    }
+                    while (idx > 0 && (updatedVisualY - (idx * stepPx)) < -stepPx * 0.52f) {
+                        val updated = orderedCards.toMutableList()
+                        val moved = updated.removeAt(idx)
+                        idx -= 1
+                        updated.add(idx, moved)
+                        orderedCards = updated
+                        haptics?.cardReorderTick()
+                        onReorderingChanged(true, (idx + 1) to updated.size)
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
 
     var isNumberRevealed by remember { mutableStateOf(false) }
     var isCvvRevealed by remember { mutableStateOf(false) }
@@ -1043,13 +1272,14 @@ private fun VerticalStackedCardsView(
         -1
     }
     val activeCard = if (selectedIndex >= 0) orderedCards[selectedIndex] else null
+    val isAnyCardDragging = draggingCardId != null
 
-    // Collapse stack height cleanly to the selected card so details sit directly beneath it
+    // Collapse stack height smoothly in lockstep with cards gliding left / returning
     val visibleStackCount = if (selectedIndex >= 0) selectedIndex + 1 else orderedCards.size
     val targetStackHeight = 210.dp + ((visibleStackCount - 1).coerceAtLeast(0) * 72).dp
     val animatedStackHeight by animateDpAsState(
         targetValue = targetStackHeight,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = tween(durationMillis = 380, easing = smoothSlideEasing),
         label = "stackHeight"
     )
 
@@ -1061,118 +1291,327 @@ private fun VerticalStackedCardsView(
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Overlapping Stack of Cards: cards below the selected card slide smoothly to the left
+        // Overlapping Stack of Cards:
+        // - Hold any card to lift & drag it across other cards with tactile haptic detents and smooth spring animations
+        // - Tap any card to reveal details while cards below glide smoothly left without jumping behind the selected card
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(animatedStackHeight)
         ) {
             val containerWidthPx = with(density) { maxWidth.toPx() }
-            val slideLeftOffscreenPx = -(containerWidthPx + with(density) { 64.dp.toPx() })
-            val staggerOffsetPx = with(density) { 40.dp.toPx() }
+            val slideLeftOffscreenPx = -(containerWidthPx + with(density) { 56.dp.toPx() })
+            val stepPx = with(density) { 72.dp.toPx() }
+            val maxOvershootPx = with(density) { 44.dp.toPx() }
 
             orderedCards.forEachIndexed { index, card ->
-                val isBeingDragged = draggingCardId == card.id
-                val isSelected = selectedCardId == card.id
-                val isBelowSelected = selectedIndex >= 0 && index > selectedIndex
+                key(card.id) {
+                    val isBeingDragged = draggingCardId == card.id
+                    val isSettling = settlingCardId == card.id
+                    val isSelected = selectedCardId == card.id
+                    val isBelowSelected = selectedIndex >= 0 && index > selectedIndex
 
-                val cardScale by animateFloatAsState(
-                    targetValue = if (isBeingDragged) 1.05f else if (isSelected) 1.02f else 1f,
-                    animationSpec = spring(stiffness = 400f),
-                    label = "scale_${card.id}"
-                )
+                    val currentIsBelowSelected by rememberUpdatedState(isBelowSelected)
+                    val currentSelectedCardId by rememberUpdatedState(selectedCardId)
 
-                val targetTopOffset = (index * 72).dp
-                val animatedTopOffset by animateDpAsState(
-                    targetValue = targetTopOffset,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.8f),
-                    label = "cardPos_${card.id}"
-                )
-
-                val rankBelow = (index - selectedIndex).coerceAtLeast(1)
-                val targetTranslationX = if (isBelowSelected) {
-                    slideLeftOffscreenPx - ((rankBelow - 1) * staggerOffsetPx)
-                } else {
-                    0f
-                }
-                val animatedTranslationX by animateFloatAsState(
-                    targetValue = targetTranslationX,
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-                    label = "slideLeftX_${card.id}"
-                )
-                val animatedAlpha by animateFloatAsState(
-                    targetValue = if (isBelowSelected) 0f else 1f,
-                    animationSpec = tween(durationMillis = if (isBelowSelected) 220 else 280),
-                    label = "slideLeftAlpha_${card.id}"
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(
-                            y = if (isBeingDragged) (animatedTopOffset + with(density) { dragOffsetY.toDp() }) else animatedTopOffset
-                        )
-                        .zIndex(if (isBeingDragged) 1000f else (if (isSelected) 100f else index.toFloat()))
-                        .graphicsLayer {
-                            translationX = animatedTranslationX
-                            alpha = animatedAlpha
-                            scaleX = cardScale
-                            scaleY = cardScale
-                            shadowElevation = 0f
+                    val slotOffsetY = remember { Animatable(index * stepPx) }
+                    LaunchedEffect(index, isBeingDragged, isSettling) {
+                        val targetPx = index * stepPx
+                        if (isBeingDragged || isSettling) {
+                            slotOffsetY.snapTo(targetPx)
+                        } else {
+                            slotOffsetY.animateTo(
+                                targetValue = targetPx,
+                                animationSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
                         }
-                        .pointerInput(card.id, orderedCards.size, isBelowSelected) {
-                            if (isBelowSelected) return@pointerInput
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggingCardId = card.id
-                                    dragOffsetY = 0f
-                                    haptics?.cardDraw()
-                                },
-                                onDragEnd = {
-                                    if (draggingCardId != null) {
-                                        onReorderCards(orderedCards)
-                                        haptics?.success()
+                    }
+
+                    val targetScale = when {
+                        isBeingDragged -> 1.055f
+                        isAnyCardDragging -> 0.975f
+                        isSelected -> 1.015f
+                        else -> 1f
+                    }
+                    val cardScale by animateFloatAsState(
+                        targetValue = targetScale,
+                        animationSpec = spring(
+                            dampingRatio = 0.76f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "scale_${card.id}"
+                    )
+
+                    val animatedDragShadowPx by animateFloatAsState(
+                        targetValue = if (isBeingDragged) with(density) { 22.dp.toPx() } else 0f,
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        label = "dragShadow_${card.id}"
+                    )
+
+                    val animatedBorderAlpha by animateFloatAsState(
+                        targetValue = if (isBeingDragged) 0.9f else 0f,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "dragBorder_${card.id}"
+                    )
+
+                    val animatedTilt by animateFloatAsState(
+                        targetValue = if (isBeingDragged) dragTiltDegrees else 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.75f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "dragTilt_${card.id}"
+                    )
+
+                    val cascadeDelayMs = if (isBelowSelected) {
+                        ((index - selectedIndex - 1).coerceIn(0, 4) * 22)
+                    } else {
+                        0
+                    }
+                    val targetTranslationX = if (isBelowSelected) slideLeftOffscreenPx else 0f
+                    val animatedTranslationX by animateFloatAsState(
+                        targetValue = targetTranslationX,
+                        animationSpec = tween(
+                            durationMillis = 380,
+                            delayMillis = cascadeDelayMs,
+                            easing = smoothSlideEasing
+                        ),
+                        label = "slideLeftX_${card.id}"
+                    )
+
+                    // Keep card clearly visible as it glides left / returns, feathering smoothly only near the screen edge
+                    val slideProgress = (abs(animatedTranslationX) / abs(slideLeftOffscreenPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val slideAlpha = (1f - ((slideProgress - 0.68f) / 0.32f).coerceIn(0f, 1f))
+                    val dragDimAlpha by animateFloatAsState(
+                        targetValue = if (isAnyCardDragging && !isBeingDragged) 0.92f else 1f,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "dragDim_${card.id}"
+                    )
+
+                    // Pin layout Y at dragStartSlotYPx while dragging so pointerInput coordinates NEVER shift mid-drag
+                    val maxVisualY = (orderedCards.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
+                    val stableLayoutYPx = when {
+                        isBeingDragged -> dragStartSlotYPx
+                        isSettling -> index * stepPx
+                        else -> slotOffsetY.value
+                    }
+                    val liveExtraY = when {
+                        isBeingDragged -> {
+                            val clampedVisualY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
+                            clampedVisualY - dragStartSlotYPx
+                        }
+                        isSettling -> settleOffsetY.value
+                        else -> 0f
+                    }
+                    val liveExtraX = when {
+                        isBeingDragged -> rawDragOffsetX
+                        isSettling -> settleOffsetX.value
+                        else -> 0f
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wallet_stack_card_${card.id}")
+                            .offset { IntOffset(0, stableLayoutYPx.roundToInt()) }
+                            // Preserve natural stack z-order when resting/sliding; elevate only while dragged or settling
+                            .zIndex(
+                                when {
+                                    isBeingDragged -> 1000f
+                                    isSettling -> 999f
+                                    else -> index.toFloat()
+                                }
+                            )
+                            // Place pointerInput BEFORE graphicsLayer so visual translation never perturbs pointer deltas
+                            .pointerInput(card.id) {
+                                val touchSlop = viewConfiguration.touchSlop
+                                val holdDurationMs = 280L
+                                val maxHorizontalDriftPx = with(density) { 26.dp.toPx() }
+
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    if (currentIsBelowSelected) return@awaitEachGesture
+
+                                    var movedBeyondSlop = false
+                                    var releasedBeforeHold = false
+                                    var releasedChangeConsumed = false
+                                    var totalMove = Offset.Zero
+
+                                    val holdCompleted = withTimeoutOrNull(holdDurationMs) {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                releasedBeforeHold = true
+                                                releasedChangeConsumed = change?.isConsumed == true
+                                                break
+                                            }
+                                            totalMove += change.positionChange()
+                                            if (totalMove.getDistance() > touchSlop) {
+                                                movedBeyondSlop = true
+                                                break
+                                            }
+                                        }
+                                        false
+                                    } ?: true
+
+                                    if (releasedBeforeHold && !movedBeyondSlop && !releasedChangeConsumed) {
+                                        if (draggingCardId == null && !currentIsBelowSelected) {
+                                            haptics?.cardDraw()
+                                            onSelectCard(if (currentSelectedCardId == card.id) null else card.id)
+                                        }
+                                        return@awaitEachGesture
                                     }
-                                    draggingCardId = null
-                                    dragOffsetY = 0f
-                                },
-                                onDragCancel = {
-                                    draggingCardId = null
-                                    dragOffsetY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetY += dragAmount.y
-                                    val curIdx = orderedCards.indexOfFirst { it.id == card.id }
-                                    if (curIdx != -1) {
-                                        val stepPx = with(density) { 72.dp.toPx() }
-                                        val targetIdx = (curIdx + (dragOffsetY / stepPx).roundToInt())
-                                            .coerceIn(0, orderedCards.lastIndex)
-                                        if (targetIdx != curIdx) {
-                                            val updated = orderedCards.toMutableList()
-                                            val item = updated.removeAt(curIdx)
-                                            updated.add(targetIdx, item)
-                                            orderedCards = updated
-                                            dragOffsetY -= (targetIdx - curIdx) * stepPx
-                                            haptics?.cardSlide()
+
+                                    if (!holdCompleted || movedBeyondSlop || currentIsBelowSelected) {
+                                        return@awaitEachGesture
+                                    }
+
+                                    // === HOLD ENGAGED: LIFT CARD & START DRAG-TO-REORDER ===
+                                    if (currentSelectedCardId != null) {
+                                        onSelectCard(null)
+                                    }
+                                    val initialOrderIds = orderedCards.map { it.id }
+                                    val startIdx = orderedCards.indexOfFirst { it.id == card.id }.coerceAtLeast(0)
+
+                                    settlingCardId = null
+                                    dragStartSlotYPx = startIdx * stepPx
+                                    totalDragOffsetY = 0f
+                                    rawDragOffsetX = 0f
+                                    dragTiltDegrees = 0f
+                                    draggingCardId = card.id
+                                    onReorderingChanged(true, (startIdx + 1) to orderedCards.size)
+                                    haptics?.cardPickUp()
+
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                break
+                                            }
+                                            val delta = change.positionChange()
+                                            if (delta != Offset.Zero) {
+                                                change.consume()
+                                                val upperVisualBound = (orderedCards.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
+                                                val nextTotalY = totalDragOffsetY + delta.y
+                                                // Gently clamp totalDragOffsetY within stack bounds + soft rubber-band overshoot
+                                                totalDragOffsetY = (dragStartSlotYPx + nextTotalY)
+                                                    .coerceIn(-maxOvershootPx, upperVisualBound) - dragStartSlotYPx
+
+                                                rawDragOffsetX = (rawDragOffsetX + delta.x * 0.28f)
+                                                    .coerceIn(-maxHorizontalDriftPx, maxHorizontalDriftPx)
+                                                dragTiltDegrees = ((delta.x * 0.14f) + (rawDragOffsetX / maxHorizontalDriftPx) * 2.2f)
+                                                    .coerceIn(-3.2f, 3.2f)
+
+                                                val currentVisualY = dragStartSlotYPx + totalDragOffsetY
+                                                var curIdx = orderedCards.indexOfFirst { it.id == card.id }
+                                                if (curIdx != -1) {
+                                                    while ((currentVisualY - (curIdx * stepPx)) > stepPx * 0.52f && curIdx < orderedCards.lastIndex) {
+                                                        val updated = orderedCards.toMutableList()
+                                                        val moved = updated.removeAt(curIdx)
+                                                        curIdx += 1
+                                                        updated.add(curIdx, moved)
+                                                        orderedCards = updated
+                                                        haptics?.cardReorderTick()
+                                                        onReorderingChanged(true, (curIdx + 1) to updated.size)
+                                                    }
+                                                    while ((currentVisualY - (curIdx * stepPx)) < -stepPx * 0.52f && curIdx > 0) {
+                                                        val updated = orderedCards.toMutableList()
+                                                        val moved = updated.removeAt(curIdx)
+                                                        curIdx -= 1
+                                                        updated.add(curIdx, moved)
+                                                        orderedCards = updated
+                                                        haptics?.cardReorderTick()
+                                                        onReorderingChanged(true, (curIdx + 1) to updated.size)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        val finalOrder = orderedCards
+                                        val finalIdx = finalOrder.indexOfFirst { it.id == card.id }.coerceAtLeast(0)
+                                        val upperVisualBound = (finalOrder.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
+                                        val releaseVisualY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, upperVisualBound)
+                                        val releaseResidualY = releaseVisualY - (finalIdx * stepPx)
+                                        val releaseX = rawDragOffsetX
+                                        val orderChanged = finalOrder.map { it.id } != initialOrderIds
+
+                                        settlingCardId = card.id
+                                        draggingCardId = null
+                                        totalDragOffsetY = 0f
+                                        rawDragOffsetX = 0f
+                                        dragTiltDegrees = 0f
+                                        onReorderingChanged(false, null)
+                                        haptics?.cardDropSettle()
+
+                                        if (orderChanged) {
+                                            onReorderCards(finalOrder)
+                                        }
+
+                                        coroutineScope.launch {
+                                            settleOffsetY.snapTo(releaseResidualY)
+                                            settleOffsetX.snapTo(releaseX)
+                                            val jobY = launch {
+                                                settleOffsetY.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.76f,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                )
+                                            }
+                                            val jobX = launch {
+                                                settleOffsetX.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.76f,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                )
+                                            }
+                                            jobY.join()
+                                            jobX.join()
+                                            if (settlingCardId == card.id) {
+                                                settlingCardId = null
+                                            }
                                         }
                                     }
                                 }
-                            )
-                        }
-                ) {
-                    // Keep enableTiltSensor = true even when no card is selected so the shining animation always works in stack view
-                    CreditCardItem(
-                        card = card,
-                        enableTiltSensor = true,
-                        haptics = haptics,
-                        onCardClick = {
-                            if (draggingCardId == null && !isBelowSelected) {
-                                haptics?.cardDraw()
-                                onSelectCard(if (selectedCardId == card.id) null else card.id)
                             }
-                        }
-                    )
+                            .graphicsLayer {
+                                translationX = animatedTranslationX + liveExtraX
+                                translationY = liveExtraY
+                                alpha = slideAlpha * dragDimAlpha
+                                scaleX = cardScale
+                                scaleY = cardScale
+                                rotationZ = animatedTilt
+                                shadowElevation = animatedDragShadowPx
+                                shape = RoundedCornerShape(18.dp)
+                                clip = false
+                            }
+                    ) {
+                        // Keep enableTiltSensor = true so holographic shine stays alive; clickableEnabled = false so unified gesture handles both tap and hold-to-drag cleanly
+                        CreditCardItem(
+                            card = card,
+                            enableTiltSensor = !isBeingDragged,
+                            clickableEnabled = false,
+                            haptics = haptics,
+                            modifier = if (animatedBorderAlpha > 0.01f) {
+                                Modifier.border(
+                                    width = 2.dp,
+                                    color = primaryHighlightColor.copy(alpha = animatedBorderAlpha),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -1182,12 +1621,18 @@ private fun VerticalStackedCardsView(
         // ================= SELECTED CARD DETAILS (Material 3 Tonal Card) =================
         AnimatedVisibility(
             visible = activeCard != null,
-            enter = fadeIn(tween(220)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)),
-            exit = fadeOut(tween(180)) + shrinkVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+            enter = fadeIn(tween(240)) + expandVertically(tween(360, easing = smoothSlideEasing)),
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(320, easing = smoothSlideEasing))
         ) {
             if (activeCard != null) {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            if (size.height > 0) {
+                                onDetailsHeightChanged(size.height)
+                            }
+                        },
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -1335,48 +1780,72 @@ private fun VerticalStackedCardsView(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Information Grid: Cardholder, Expiry, CVV
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        // Dedicated full-width Cardholder Name row (never truncated; auto-fits cleanly on one line)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("card_detail_holder_row")
+                                .clickable {
+                                    if (activeCard.cardholderName.isNotBlank()) {
+                                        haptics?.cardSelect()
+                                        clipboardManager.setText(AnnotatedString(activeCard.cardholderName))
+                                        Toast.makeText(context, "Cardholder copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
-                            // Cardholder
-                            Surface(
+                            Column(
                                 modifier = Modifier
-                                    .weight(1.1f)
-                                    .clickable {
-                                        if (activeCard.cardholderName.isNotBlank()) {
-                                            clipboardManager.setText(AnnotatedString(activeCard.cardholderName))
-                                            Toast.makeText(context, "Cardholder copied", Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
                                         text = "CARDHOLDER",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.labelSmall
                                     )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = activeCard.cardholderName.ifBlank { "Not set" },
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (activeCard.cardholderName.isNotBlank()) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy Cardholder Name",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                AutoFitSingleLineText(
+                                    text = activeCard.cardholderName.ifBlank { "Not set" },
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    maxFontSize = 15.sp,
+                                    minFontSize = 9.sp,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
+                        }
 
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Separate row for Expiry Date and CVV / CVC
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             // Expiry
                             Surface(
                                 modifier = Modifier
-                                    .weight(0.9f)
+                                    .weight(1f)
+                                    .testTag("card_detail_expiry_row")
                                     .clickable {
                                         if (activeCard.expiryDate.isNotBlank()) {
+                                            haptics?.cardSelect()
                                             clipboardManager.setText(AnnotatedString(activeCard.expiryDate))
                                             Toast.makeText(context, "Expiry copied", Toast.LENGTH_SHORT).show()
                                         }
@@ -1384,7 +1853,7 @@ private fun VerticalStackedCardsView(
                                 shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                     Text(
                                         text = "EXPIRES",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1394,7 +1863,7 @@ private fun VerticalStackedCardsView(
                                     Text(
                                         text = activeCard.expiryDate.ifBlank { "Not set" },
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1
@@ -1405,9 +1874,11 @@ private fun VerticalStackedCardsView(
                             // CVV
                             Surface(
                                 modifier = Modifier
-                                    .weight(0.9f)
+                                    .weight(1f)
+                                    .testTag("card_detail_cvv_row")
                                     .clickable {
                                         if (activeCard.cvv.isNotBlank()) {
+                                            haptics?.cardSelect()
                                             isCvvRevealed = !isCvvRevealed
                                             clipboardManager.setText(AnnotatedString(activeCard.cvv))
                                             Toast.makeText(context, "CVV copied", Toast.LENGTH_SHORT).show()
@@ -1416,7 +1887,7 @@ private fun VerticalStackedCardsView(
                                 shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                     Text(
                                         text = "CVV / CVC",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1426,7 +1897,7 @@ private fun VerticalStackedCardsView(
                                     Text(
                                         text = if (activeCard.cvv.isBlank()) "Not set" else if (isCvvRevealed) activeCard.cvv else "•••",
                                         color = if (isCvvRevealed && activeCard.cvv.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
@@ -1660,4 +2131,47 @@ private fun MergedAddCardOptionItem(
         }
     }
 }
+
+/**
+ * Single-line text that automatically scales down its font size when needed so the
+ * full text (such as a long cardholder name) remains completely visible in one row without truncation.
+ */
+@Composable
+private fun AutoFitSingleLineText(
+    text: String,
+    color: Color,
+    style: TextStyle,
+    maxFontSize: TextUnit,
+    minFontSize: TextUnit,
+    modifier: Modifier = Modifier
+) {
+    var currentFontSize by remember(text, maxFontSize) { mutableStateOf(maxFontSize) }
+    var readyToDraw by remember(text, maxFontSize) { mutableStateOf(false) }
+
+    Text(
+        text = text,
+        color = color,
+        style = style.copy(
+            fontSize = currentFontSize,
+            letterSpacing = if (currentFontSize.value < 12f) (-0.2).sp else style.letterSpacing
+        ),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+        modifier = modifier.drawWithContent {
+            if (readyToDraw) {
+                drawContent()
+            }
+        },
+        onTextLayout = { result ->
+            if ((result.didOverflowWidth || result.hasVisualOverflow) && currentFontSize.value > minFontSize.value) {
+                val nextSize = (currentFontSize.value * 0.92f).coerceAtLeast(minFontSize.value)
+                currentFontSize = nextSize.sp
+            } else {
+                readyToDraw = true
+            }
+        }
+    )
+}
+
 

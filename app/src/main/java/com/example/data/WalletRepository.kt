@@ -42,9 +42,10 @@ class WalletRepository(private val cardDao: CardDao) {
     }
 
     suspend fun updateSlotIndices(cards: List<CardEntity>) = withContext(Dispatchers.IO) {
-        cards.forEachIndexed { index, card ->
-            cardDao.updateCard(card.copy(slotIndex = index))
+        val updated = cards.mapIndexed { index, card ->
+            card.copy(slotIndex = index)
         }
+        cardDao.updateCards(updated)
     }
 
     /**

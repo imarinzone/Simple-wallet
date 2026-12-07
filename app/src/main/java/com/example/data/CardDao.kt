@@ -28,6 +28,9 @@ interface CardDao {
     @Update
     suspend fun updateCard(card: CardEntity)
 
+    @Update
+    suspend fun updateCards(cards: List<CardEntity>)
+
     @Delete
     suspend fun deleteCard(card: CardEntity)
 

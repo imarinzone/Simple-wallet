@@ -66,6 +66,53 @@ class HapticsHelper(private val context: Context) {
     }
 
     /**
+     * Crisp physical lift pulse when holding a card engages drag-to-reorder mode
+     */
+    fun cardPickUp() {
+        if (vibrator?.hasVibrator() == true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val timings = longArrayOf(0, scaleDuration(12), 18, scaleDuration(22))
+                val amplitudes = intArrayOf(0, scaleAmplitude(115), 0, scaleAmplitude(225))
+                vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(scaleDuration(28))
+            }
+        }
+    }
+
+    /**
+     * Distinct mechanical detent click fired each time a dragged card crosses over another card
+     */
+    fun cardReorderTick() {
+        if (vibrator?.hasVibrator() == true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = scaleAmplitude(155)
+                vibrator.vibrate(VibrationEffect.createOneShot(scaleDuration(12), amp))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(scaleDuration(14))
+            }
+        }
+    }
+
+    /**
+     * Solid damped settle thud when releasing a reordered card into its new slot
+     */
+    fun cardDropSettle() {
+        if (vibrator?.hasVibrator() == true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val timings = longArrayOf(0, scaleDuration(14), 20, scaleDuration(16))
+                val amplitudes = intArrayOf(0, scaleAmplitude(195), 0, scaleAmplitude(105))
+                vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(scaleDuration(24))
+            }
+        }
+    }
+
+    /**
      * Tactile cascading cards-ruffle effect when cards fan out into the stack
      */
     fun stackExpand() {

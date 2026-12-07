@@ -82,6 +82,7 @@ fun CreditCardItem(
     haptics: HapticsHelper? = null,
     isFlippedInitial: Boolean = false,
     enableTiltSensor: Boolean = true,
+    clickableEnabled: Boolean = true,
     onCardClick: (() -> Unit)? = null
 ) {
     var isFlipped by remember { mutableStateOf(isFlippedInitial) }
@@ -125,14 +126,20 @@ fun CreditCardItem(
                 brush = m3Theme.borderBrush,
                 shape = RoundedCornerShape(18.dp)
             )
-            .clickable {
-                haptics?.cardFlip()
-                if (onCardClick != null) {
-                    onCardClick()
+            .then(
+                if (clickableEnabled) {
+                    Modifier.clickable {
+                        haptics?.cardFlip()
+                        if (onCardClick != null) {
+                            onCardClick()
+                        } else {
+                            isFlipped = !isFlipped
+                        }
+                    }
                 } else {
-                    isFlipped = !isFlipped
+                    Modifier
                 }
-            }
+            )
     ) {
         if (rotation <= 90f) {
             // FRONT OF CARD

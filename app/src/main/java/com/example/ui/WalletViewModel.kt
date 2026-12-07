@@ -351,7 +351,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun reorderCards(reorderedList: List<CardEntity>) {
         viewModelScope.launch {
             repository.updateSlotIndices(reorderedList)
-            haptics.cardSlide()
         }
     }
 
