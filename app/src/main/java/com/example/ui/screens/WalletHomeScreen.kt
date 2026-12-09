@@ -1941,7 +1941,7 @@ private fun VerticalStackedCardsView(
                         // Quick Edit & Delete actions
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             FilledTonalButton(
@@ -1949,6 +1949,10 @@ private fun VerticalStackedCardsView(
                                     haptics?.cardSelect()
                                     onEditCard(activeCard)
                                 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("card_detail_edit_button"),
                                 shape = MaterialTheme.shapes.medium
                             ) {
                                 Icon(
@@ -1963,23 +1967,23 @@ private fun VerticalStackedCardsView(
                                 )
                             }
 
-                            TextButton(
+                            FilledTonalIconButton(
                                 onClick = {
                                     haptics?.cardSelect()
                                     onDeleteCard(activeCard)
-                                }
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("card_detail_remove_button"),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
-                                    contentDescription = "Delete",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Remove Card",
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.labelLarge
+                                    contentDescription = "Remove Card",
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }

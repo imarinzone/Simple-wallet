@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.RotateLeft
+import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -176,6 +178,25 @@ fun EditCardScreen(
     }
 
     var isSavingGalleryArt by remember { mutableStateOf(false) }
+    var isRotatingCardArt by remember { mutableStateOf(false) }
+
+    fun rotateCurrentArt(degrees: Float) {
+        val currentUrl = cardArtUrl
+        if (currentUrl.isBlank() || isRotatingCardArt || isSavingGalleryArt) return
+        isRotatingCardArt = true
+        haptics?.cardFlip()
+        coroutineScope.launch {
+            val rotated = withContext(Dispatchers.IO) {
+                SharedImageHelper.rotateCardArt(context, currentUrl, degrees)
+            }
+            isRotatingCardArt = false
+            if (rotated != null) {
+                cardArtUrl = rotated.fileUriString
+            } else {
+                Toast.makeText(context, "Unable to rotate card image.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val galleryArtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -331,6 +352,69 @@ fun EditCardScreen(
                 card = previewCard,
                 haptics = haptics
             )
+
+            // Rotate Card Image controls (shown whenever card artwork image is present)
+            AnimatedVisibility(visible = cardArtUrl.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { rotateCurrentArt(-90f) },
+                        enabled = !isRotatingCardArt && !isSavingGalleryArt,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("edit_rotate_art_left_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        if (isRotatingCardArt) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.RotateLeft,
+                                contentDescription = "Rotate Card Image Left",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Rotate Left", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = { rotateCurrentArt(90f) },
+                        enabled = !isRotatingCardArt && !isSavingGalleryArt,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("edit_rotate_art_right_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        if (isRotatingCardArt) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.RotateRight,
+                                contentDescription = "Rotate Card Image Right",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Rotate Right", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(18.dp))
 

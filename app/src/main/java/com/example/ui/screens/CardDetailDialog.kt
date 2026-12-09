@@ -352,48 +352,50 @@ fun CardDetailBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Edit Card & Artwork Action
-            Button(
-                onClick = {
-                    haptics?.cardSelect()
-                    onDismiss()
-                    onEditCard(card)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+            // Edit Card & Artwork + Icon-only Delete Action
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Edit Card & Artwork", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
+                Button(
+                    onClick = {
+                        haptics?.cardSelect()
+                        onDismiss()
+                        onEditCard(card)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Edit Card & Artwork", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Delete Card Action
-            OutlinedButton(
-                onClick = {
-                    haptics?.error()
-                    onDeleteCard(card)
-                    onDismiss()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-            ) {
-                Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Remove Card", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                FilledTonalIconButton(
+                    onClick = {
+                        haptics?.error()
+                        onDeleteCard(card)
+                        onDismiss()
+                    },
+                    modifier = Modifier.size(50.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Remove Card",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
