@@ -466,14 +466,23 @@ fun WalletHomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .pointerInput(isPlusSignOn) {
+            .pointerInput(isPlusSignOn, cards.isEmpty()) {
                 if (!isPlusSignOn) return@pointerInput
+                val bottomHandleZonePx = with(density) { 92.dp.toPx() }
+                val pullTouchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val startedWhileOpen = addCardDragOffset.value > 130f
+
+                    // When collapsed and cards exist, ONLY allow pulling up from the bottom '+' handle zone
+                    // so scrolling through the card stack NEVER accidentally opens the Add Card widget.
+                    if (!startedWhileOpen && cards.isNotEmpty() && down.position.y < (size.height - bottomHandleZonePx)) {
+                        return@awaitEachGesture
+                    }
+
                     var totalDragY = 0f
                     var totalDragX = 0f
                     var isDraggingVertical = false
-                    val startedWhileOpen = addCardDragOffset.value > 130f
 
                     while (true) {
                         if (currentIsReordering) break
@@ -485,13 +494,13 @@ fun WalletHomeScreen(
                         totalDragY += delta.y
                         totalDragX += delta.x
 
-                        // If the user is holding still (long-press to reorder a card), yield completely
+                        // If the user is holding still (long-press), yield completely
                         if (!isDraggingVertical && !startedWhileOpen && (change.uptimeMillis - down.uptimeMillis) > 250L) {
                             break
                         }
 
-                        // Allow dragging up to expand the plus sign, or dragging down when expanded to collapse it
-                        if (!isDraggingVertical && abs(totalDragY) > 12f && abs(totalDragY) > abs(totalDragX) * 1.15f) {
+                        // Allow dragging up from the bottom '+' zone to expand, or dragging down when expanded to collapse
+                        if (!isDraggingVertical && abs(totalDragY) > pullTouchSlop && abs(totalDragY) > abs(totalDragX) * 1.25f) {
                             if ((!startedWhileOpen && totalDragY < 0f) || (startedWhileOpen && totalDragY > 0f)) {
                                 isDraggingVertical = true
                             }
@@ -1428,37 +1437,60 @@ private fun VerticalStackedCardsView(
                             // Place pointerInput BEFORE graphicsLayer so visual translation never perturbs pointer deltas
                             .pointerInput(card.id) {
                                 val touchSlop = viewConfiguration.touchSlop
-                                val holdDurationMs = 280L
+                                val holdMoveTolerancePx = min(touchSlop, with(density) { 10.dp.toPx() })
+                                val holdDurationMs = maxOf(viewConfiguration.longPressTimeoutMillis, 480L)
                                 val maxHorizontalDriftPx = with(density) { 26.dp.toPx() }
 
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     if (currentIsBelowSelected) return@awaitEachGesture
 
-                                    var movedBeyondSlop = false
+                                    val scrollWasInProgress = scrollState?.isScrollInProgress == true
+                                    val scrollStartValue = scrollState?.value ?: 0
+                                    var movedBeyondSlop = scrollWasInProgress
                                     var releasedBeforeHold = false
                                     var releasedChangeConsumed = false
-                                    var totalMove = Offset.Zero
+                                    var cumulativeDistance = 0f
 
-                                    val holdCompleted = withTimeoutOrNull(holdDurationMs) {
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                            if (change == null || !change.pressed) {
-                                                releasedBeforeHold = true
-                                                releasedChangeConsumed = change?.isConsumed == true
-                                                break
-                                            }
-                                            totalMove += change.positionChange()
-                                            if (totalMove.getDistance() > touchSlop) {
-                                                movedBeyondSlop = true
-                                                break
-                                            }
-                                        }
+                                    val holdCompleted = if (scrollWasInProgress) {
                                         false
-                                    } ?: true
+                                    } else {
+                                        withTimeoutOrNull(holdDurationMs) {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                // Cancel hold if a second finger touches down
+                                                if (event.changes.count { it.pressed } > 1) {
+                                                    movedBeyondSlop = true
+                                                    break
+                                                }
+                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                if (change == null || !change.pressed) {
+                                                    releasedBeforeHold = true
+                                                    releasedChangeConsumed = change?.isConsumed == true
+                                                    break
+                                                }
+                                                if (change.isConsumed) {
+                                                    movedBeyondSlop = true
+                                                    break
+                                                }
+                                                if (scrollState != null && (scrollState.isScrollInProgress || abs(scrollState.value - scrollStartValue) > 2)) {
+                                                    movedBeyondSlop = true
+                                                    break
+                                                }
+                                                val delta = change.positionChange()
+                                                cumulativeDistance += delta.getDistance()
+                                                val netDistance = (change.position - down.position).getDistance()
+                                                if (cumulativeDistance > holdMoveTolerancePx || netDistance > holdMoveTolerancePx) {
+                                                    movedBeyondSlop = true
+                                                    break
+                                                }
+                                            }
+                                            false
+                                        } ?: true
+                                    }
 
-                                    if (releasedBeforeHold && !movedBeyondSlop && !releasedChangeConsumed) {
+                                    val scrollDidMove = scrollState != null && abs(scrollState.value - scrollStartValue) > 2
+                                    if (releasedBeforeHold && !movedBeyondSlop && !releasedChangeConsumed && !scrollDidMove) {
                                         if (draggingCardId == null && !currentIsBelowSelected) {
                                             haptics?.cardDraw()
                                             onSelectCard(if (currentSelectedCardId == card.id) null else card.id)
@@ -1466,7 +1498,7 @@ private fun VerticalStackedCardsView(
                                         return@awaitEachGesture
                                     }
 
-                                    if (!holdCompleted || movedBeyondSlop || currentIsBelowSelected) {
+                                    if (!holdCompleted || movedBeyondSlop || scrollDidMove || (scrollState?.isScrollInProgress == true) || currentIsBelowSelected) {
                                         return@awaitEachGesture
                                     }
 
