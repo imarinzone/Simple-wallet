@@ -91,16 +91,28 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     )
     val pixelAccent: StateFlow<PixelAccentColor> = _pixelAccent.asStateFlow()
 
-    private val _isHapticsEnabled = MutableStateFlow(true)
+    private val _isHapticsEnabled = MutableStateFlow(prefs.getBoolean("pref_haptics_enabled", true))
     val isHapticsEnabled: StateFlow<Boolean> = _isHapticsEnabled.asStateFlow()
 
-    private val _hapticSensitivity = MutableStateFlow(
-        try {
-            HapticSensitivity.valueOf(prefs.getString("pref_haptic_sensitivity", HapticSensitivity.MEDIUM.name) ?: HapticSensitivity.MEDIUM.name)
-        } catch (e: Exception) {
-            HapticSensitivity.MEDIUM
-        }
-    )
+    private val initialHapticSensitivity: HapticSensitivity = try {
+        HapticSensitivity.valueOf(
+            prefs.getString("pref_haptic_sensitivity", HapticSensitivity.MEDIUM.name)
+                ?: HapticSensitivity.MEDIUM.name
+        )
+    } catch (_: Exception) {
+        HapticSensitivity.MEDIUM
+    }
+
+    private val initialHapticLevel: Int = if (prefs.contains("pref_haptic_level")) {
+        HapticsHelper.clampLevel(prefs.getInt("pref_haptic_level", HapticsHelper.DEFAULT_HAPTIC_LEVEL))
+    } else {
+        HapticsHelper.sensitivityToLevel(initialHapticSensitivity)
+    }
+
+    private val _hapticLevel = MutableStateFlow(initialHapticLevel)
+    val hapticLevel: StateFlow<Int> = _hapticLevel.asStateFlow()
+
+    private val _hapticSensitivity = MutableStateFlow(HapticsHelper.levelToSensitivity(initialHapticLevel))
     val hapticSensitivity: StateFlow<HapticSensitivity> = _hapticSensitivity.asStateFlow()
 
     private val _scannedPhysicalCard = MutableStateFlow<CardEntity?>(null)
@@ -133,7 +145,7 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     val showUpdatePromptOnLaunch: StateFlow<Boolean> = _showUpdatePromptOnLaunch.asStateFlow()
 
     init {
-        haptics.sensitivity = _hapticSensitivity.value
+        haptics.hapticLevel = _hapticLevel.value
         if (prefs.contains("pref_master_pin")) {
             prefs.edit().remove("pref_master_pin").apply()
         }
@@ -342,13 +354,24 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleHaptics(enabled: Boolean) {
         _isHapticsEnabled.value = enabled
+        prefs.edit().putBoolean("pref_haptics_enabled", enabled).apply()
+    }
+
+    fun setHapticLevel(level: Int) {
+        val clamped = HapticsHelper.clampLevel(level)
+        val mappedSensitivity = HapticsHelper.levelToSensitivity(clamped)
+        _hapticLevel.value = clamped
+        _hapticSensitivity.value = mappedSensitivity
+        haptics.hapticLevel = clamped
+        prefs.edit()
+            .putInt("pref_haptic_level", clamped)
+            .putString("pref_haptic_sensitivity", mappedSensitivity.name)
+            .apply()
+        haptics.cardSelect()
     }
 
     fun setHapticSensitivity(sensitivity: HapticSensitivity) {
-        _hapticSensitivity.value = sensitivity
-        haptics.sensitivity = sensitivity
-        prefs.edit().putString("pref_haptic_sensitivity", sensitivity.name).apply()
-        haptics.cardSelect()
+        setHapticLevel(HapticsHelper.sensitivityToLevel(sensitivity))
     }
 
     fun toggleOnlineCardArt(enabled: Boolean) {

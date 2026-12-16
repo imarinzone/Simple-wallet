@@ -264,6 +264,7 @@ fun MainAppContent(
     val themeMode by viewModel.themeMode.collectAsState()
     val pixelAccent by viewModel.pixelAccent.collectAsState()
     val isHapticsEnabled by viewModel.isHapticsEnabled.collectAsState()
+    val hapticLevel by viewModel.hapticLevel.collectAsState()
     val hapticSensitivity by viewModel.hapticSensitivity.collectAsState()
     val scannedPhysicalCard by viewModel.scannedPhysicalCard.collectAsState()
     val pendingSharedImage by viewModel.pendingSharedImage.collectAsState()
@@ -393,6 +394,8 @@ fun MainAppContent(
                         onToggleBiometricLock = { viewModel.toggleBiometricEnabled(it) },
                         isHapticsEnabled = isHapticsEnabled,
                         onToggleHaptics = { viewModel.toggleHaptics(it) },
+                        hapticLevel = hapticLevel,
+                        onHapticLevelChange = { viewModel.setHapticLevel(it) },
                         hapticSensitivity = hapticSensitivity,
                         onHapticSensitivityChange = { viewModel.setHapticSensitivity(it) },
                         isOnlineCardArtEnabled = isOnlineCardArtEnabled,

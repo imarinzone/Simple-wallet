@@ -588,7 +588,7 @@ fun WalletHomeScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Drag up from the + sign at the bottom or tap below to scan a card with AI Camera, NFC, or manual entry.",
+                                    text = "Drag up from the + sign at the bottom or tap below to scan a card with Camera OCR, NFC, or manual entry.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -1009,7 +1009,7 @@ fun WalletHomeScreen(
                         ) {
                             MergedAddCardOptionItem(
                                 title = "Camera Scan",
-                                subtitle = "Instant AI & OCR recognition from card photo",
+                                subtitle = "Instant on-device OCR recognition from card photo",
                                 icon = Icons.Default.CameraAlt,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,

@@ -19,7 +19,7 @@ data class CardEntity(
     val gradientEndHex: String = "#0F172A",
     val notes: String = "",
     val nfcTagUid: String = "",
-    val scannedVia: String = "CAMERA_AI", // CAMERA_AI, NFC, MANUAL
+    val scannedVia: String = "CAMERA_OCR", // CAMERA_OCR, NFC, MANUAL
     val cardArtUrl: String = "", // Online artwork image URL for authentic card face
     val createdAt: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,

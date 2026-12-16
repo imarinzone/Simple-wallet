@@ -15,7 +15,49 @@ enum class HapticSensitivity(val amplitudeScale: Float, val label: String, val d
 
 class HapticsHelper(private val context: Context) {
 
-    var sensitivity: HapticSensitivity = HapticSensitivity.MEDIUM
+    companion object {
+        const val MIN_HAPTIC_LEVEL = 1
+        const val MAX_HAPTIC_LEVEL = 5
+        const val DEFAULT_HAPTIC_LEVEL = 3
+
+        fun clampLevel(level: Int): Int = level.coerceIn(MIN_HAPTIC_LEVEL, MAX_HAPTIC_LEVEL)
+
+        fun levelLabel(level: Int): String = when (clampLevel(level)) {
+            1 -> "Subtle"
+            2 -> "Light"
+            3 -> "Balanced"
+            4 -> "Crisp"
+            else -> "Strong"
+        }
+
+        fun levelToSensitivity(level: Int): HapticSensitivity = when (clampLevel(level)) {
+            1, 2 -> HapticSensitivity.LIGHT
+            3 -> HapticSensitivity.MEDIUM
+            else -> HapticSensitivity.STRONG
+        }
+
+        fun sensitivityToLevel(sensitivity: HapticSensitivity): Int = when (sensitivity) {
+            HapticSensitivity.LIGHT -> 1
+            HapticSensitivity.MEDIUM -> 3
+            HapticSensitivity.STRONG -> 5
+        }
+    }
+
+    var hapticLevel: Int = DEFAULT_HAPTIC_LEVEL
+        set(value) {
+            val clamped = clampLevel(value)
+            field = clamped
+            sensitivityField = levelToSensitivity(clamped)
+        }
+
+    private var sensitivityField: HapticSensitivity = HapticSensitivity.MEDIUM
+
+    var sensitivity: HapticSensitivity
+        get() = sensitivityField
+        set(value) {
+            sensitivityField = value
+            hapticLevel = sensitivityToLevel(value)
+        }
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -25,17 +67,29 @@ class HapticsHelper(private val context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
+    private fun levelAmplitudeScale(): Float = when (hapticLevel) {
+        1 -> 0.35f
+        2 -> 0.65f
+        3 -> 1.00f
+        4 -> 1.35f
+        else -> 1.75f
+    }
+
+    private fun levelDurationScale(): Float = when (hapticLevel) {
+        1 -> 0.65f
+        2 -> 0.80f
+        3 -> 1.00f
+        4 -> 1.15f
+        else -> 1.30f
+    }
+
     private fun scaleAmplitude(amp: Int): Int {
         if (amp <= 0) return 0
-        return (amp * sensitivity.amplitudeScale).roundToInt().coerceIn(1, 255)
+        return (amp * levelAmplitudeScale()).roundToInt().coerceIn(1, 255)
     }
 
     private fun scaleDuration(ms: Long): Long {
-        return when (sensitivity) {
-            HapticSensitivity.LIGHT -> (ms * 0.7f).roundToInt().toLong().coerceAtLeast(4L)
-            HapticSensitivity.MEDIUM -> ms
-            HapticSensitivity.STRONG -> (ms * 1.3f).roundToInt().toLong()
-        }
+        return (ms * levelDurationScale()).roundToInt().toLong().coerceAtLeast(4L)
     }
 
     fun cardSlide() {

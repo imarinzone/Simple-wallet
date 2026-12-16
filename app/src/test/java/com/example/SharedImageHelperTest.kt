@@ -3,9 +3,9 @@ package com.example
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
-import com.example.ai.GeminiCardScannerService
-import com.example.ai.OcrExtractionResult
-import com.example.ai.OcrLineInfo
+import com.example.ocr.OcrCardScannerService
+import com.example.ocr.OcrExtractionResult
+import com.example.ocr.OcrLineInfo
 import com.example.data.SharedImageHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -74,7 +74,7 @@ class SharedImageHelperTest {
         val rawText = rawLines.joinToString("\n") { it.text }
         val words = rawText.split(Regex("""\s+"""))
 
-        val card = GeminiCardScannerService.parseRealCardFromOcr(
+        val card = OcrCardScannerService.parseRealCardFromOcr(
             OcrExtractionResult(rawText = rawText, lines = rawLines, words = words)
         )
 
@@ -83,5 +83,6 @@ class SharedImageHelperTest {
         assertEquals("482", card.cvv)
         assertEquals("HDFC Bank", card.bankOrIssuer)
         assertEquals("ARINDAM ROY", card.cardholderName)
+        assertEquals("CAMERA_OCR", card.scannedVia)
     }
 }

@@ -55,4 +55,45 @@ class HapticsHelperTest {
         haptics.success()
         haptics.error()
     }
+
+    @Test
+    fun testHapticLevelsBarCounter() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val haptics = HapticsHelper(context)
+
+        assertEquals(HapticsHelper.DEFAULT_HAPTIC_LEVEL, haptics.hapticLevel)
+        assertEquals(3, haptics.hapticLevel)
+
+        haptics.hapticLevel = 0
+        assertEquals(HapticsHelper.MIN_HAPTIC_LEVEL, haptics.hapticLevel)
+        assertEquals("Subtle", HapticsHelper.levelLabel(haptics.hapticLevel))
+
+        haptics.hapticLevel = 2
+        assertEquals(2, haptics.hapticLevel)
+        assertEquals(HapticSensitivity.LIGHT, haptics.sensitivity)
+        assertEquals("Light", HapticsHelper.levelLabel(2))
+
+        haptics.hapticLevel = 4
+        assertEquals(4, haptics.hapticLevel)
+        assertEquals(HapticSensitivity.STRONG, haptics.sensitivity)
+        assertEquals("Crisp", HapticsHelper.levelLabel(4))
+
+        haptics.hapticLevel = 9
+        assertEquals(HapticsHelper.MAX_HAPTIC_LEVEL, haptics.hapticLevel)
+        assertEquals("Strong", HapticsHelper.levelLabel(5))
+    }
+
+    @Test
+    fun testHapticTriggersAcrossAllLevels() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val haptics = HapticsHelper(context)
+
+        for (level in HapticsHelper.MIN_HAPTIC_LEVEL..HapticsHelper.MAX_HAPTIC_LEVEL) {
+            haptics.hapticLevel = level
+            haptics.cardPickUp()
+            haptics.cardReorderTick()
+            haptics.cardDropSettle()
+            haptics.cardSelect()
+        }
+    }
 }

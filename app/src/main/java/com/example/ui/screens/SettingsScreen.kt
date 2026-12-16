@@ -1,9 +1,15 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,22 +18,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LightMode
-import android.widget.Toast
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,9 +44,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -51,17 +62,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppUpdateInfo
@@ -69,6 +88,7 @@ import com.example.data.AppUpdateService
 import com.example.security.BiometricAuthManager
 import com.example.security.HapticSensitivity
 import com.example.security.HapticsHelper
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PixelAccentColor
 
 enum class ThemeMode {
@@ -86,6 +106,8 @@ fun SettingsScreen(
     onToggleBiometricLock: (Boolean) -> Unit,
     isHapticsEnabled: Boolean,
     onToggleHaptics: (Boolean) -> Unit,
+    hapticLevel: Int = HapticsHelper.DEFAULT_HAPTIC_LEVEL,
+    onHapticLevelChange: (Int) -> Unit = {},
     hapticSensitivity: HapticSensitivity = HapticSensitivity.MEDIUM,
     onHapticSensitivityChange: (HapticSensitivity) -> Unit = {},
     isOnlineCardArtEnabled: Boolean = false,
@@ -387,34 +409,18 @@ fun SettingsScreen(
                     )
 
                     if (isHapticsEnabled) {
-                        val sensitivityOptions = listOf(
-                            Pair("Light", HapticSensitivity.LIGHT),
-                            Pair("Medium", HapticSensitivity.MEDIUM),
-                            Pair("Strong", HapticSensitivity.STRONG)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
                         )
-                        SingleChoiceSegmentedButtonRow(
+                        HapticLevelBarCounter(
+                            level = hapticLevel,
+                            onLevelChange = onHapticLevelChange,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                        ) {
-                            sensitivityOptions.forEachIndexed { index, (label, sensitivity) ->
-                                val isSelected = hapticSensitivity == sensitivity
-                                SegmentedButton(
-                                    selected = isSelected,
-                                    onClick = { onHapticSensitivityChange(sensitivity) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = sensitivityOptions.size
-                                    ),
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                    }
-                                )
-                            }
-                        }
+                                .padding(top = 10.dp)
+                        )
                     }
                 }
             }
@@ -644,6 +650,202 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun HapticLevelBarCounter(
+    level: Int,
+    onLevelChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeLevel = HapticsHelper.clampLevel(level)
+    val minLevel = HapticsHelper.MIN_HAPTIC_LEVEL
+    val maxLevel = HapticsHelper.MAX_HAPTIC_LEVEL
+    val latestLevel by rememberUpdatedState(activeLevel)
+    val latestOnLevelChange by rememberUpdatedState(onLevelChange)
+    var barTrackWidthPx by remember { mutableIntStateOf(0) }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Haptic Level",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "• ${HapticsHelper.levelLabel(activeLevel)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.testTag("haptic_level_counter_badge")
+            ) {
+                Text(
+                    text = "$activeLevel / $maxLevel",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalIconButton(
+                    onClick = {
+                        if (activeLevel > minLevel) {
+                            latestOnLevelChange(activeLevel - 1)
+                        }
+                    },
+                    enabled = activeLevel > minLevel,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.testTag("haptic_level_decrement")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = "Decrease haptic level"
+                    )
+                }
+
+                // 5 ascending tactile equalizer bars supporting both tap-to-set and horizontal scrub
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .onSizeChanged { size ->
+                            if (size.width > 0) barTrackWidthPx = size.width
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, _ ->
+                                val width = barTrackWidthPx.toFloat()
+                                if (width > 0f) {
+                                    change.consume()
+                                    val fraction = (change.position.x / width).coerceIn(0f, 0.9999f)
+                                    val draggedLevel = (minLevel + (fraction * maxLevel).toInt())
+                                        .coerceIn(minLevel, maxLevel)
+                                    if (draggedLevel != latestLevel) {
+                                        latestOnLevelChange(draggedLevel)
+                                    }
+                                }
+                            }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    for (barIndex in minLevel..maxLevel) {
+                        val isFilled = barIndex <= activeLevel
+                        val isCurrentTip = barIndex == activeLevel
+                        val targetBarHeight = when (barIndex) {
+                            1 -> 14.dp
+                            2 -> 20.dp
+                            3 -> 26.dp
+                            4 -> 33.dp
+                            else -> 40.dp
+                        }
+                        val animatedBarHeight by animateDpAsState(
+                            targetValue = if (isCurrentTip) targetBarHeight + 2.dp else targetBarHeight,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "hapticBarHeight_$barIndex"
+                        )
+                        val animatedBarColor by animateColorAsState(
+                            targetValue = if (isFilled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            label = "hapticBarColor_$barIndex"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .semantics {
+                                    contentDescription = "Set haptic level to $barIndex of $maxLevel (${HapticsHelper.levelLabel(barIndex)})"
+                                }
+                                .clickable(role = Role.Button) {
+                                    latestOnLevelChange(barIndex)
+                                }
+                                .testTag("haptic_bar_$barIndex"),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(bottom = 4.dp)
+                                    .fillMaxWidth(0.76f)
+                                    .height(animatedBarHeight)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(animatedBarColor)
+                                    .border(
+                                        width = if (isCurrentTip) 1.5.dp else 1.dp,
+                                        color = if (isFilled) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                            )
+                        }
+                    }
+                }
+
+                FilledTonalIconButton(
+                    onClick = {
+                        if (activeLevel < maxLevel) {
+                            latestOnLevelChange(activeLevel + 1)
+                        }
+                    },
+                    enabled = activeLevel < maxLevel,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.testTag("haptic_level_increment")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Increase haptic level"
+                    )
+                }
+            }
         }
     }
 }

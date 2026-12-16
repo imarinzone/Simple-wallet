@@ -88,7 +88,7 @@ import java.util.concurrent.Executors
  * - Live camera stream using PreviewView
  * - Card alignment bounding reticle with animated scanning laser
  * - Flash/Torch control
- * - High-speed ImageCapture pipeline delivering Bitmap for Gemini AI OCR
+ * - High-speed ImageCapture pipeline delivering Bitmap for on-device ML Kit OCR
  */
 @Composable
 fun CameraXCardScannerView(
@@ -159,7 +159,7 @@ fun CameraXCardScannerView(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Grant camera access to align and capture physical cards for Gemini AI OCR recognition.",
+                    text = "Grant camera access to align and capture physical cards for on-device OCR recognition.",
                     color = Color.White.copy(alpha = 0.65f),
                     fontSize = 13.sp,
                     lineHeight = 18.sp,

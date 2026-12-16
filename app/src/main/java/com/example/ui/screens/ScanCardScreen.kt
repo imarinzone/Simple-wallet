@@ -49,7 +49,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Language
@@ -105,8 +105,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ai.GeminiCardScannerService
-import com.example.ai.ScanResult
+import com.example.ocr.OcrCardScannerService
+import com.example.ocr.ScanResult
 import com.example.data.CardArtDesign
 import com.example.data.CardArtOnlineService
 import com.example.data.CardBinLookupEngine
@@ -280,7 +280,7 @@ fun ScanCardScreen(
         }
     }
 
-    // Process image with Gemini / OCR
+    // Process image with on-device ML Kit OCR
     fun processImage(bitmap: Bitmap) {
         capturedBitmap = bitmap
         isAnalyzing = true
@@ -292,7 +292,7 @@ fun ScanCardScreen(
         secondaryHex = extractedPalette.secondaryHex
 
         coroutineScope.launch {
-            val result = GeminiCardScannerService.analyzeCardImage(bitmap)
+            val result = OcrCardScannerService.analyzeCardImage(bitmap)
             isAnalyzing = false
             when (result) {
                 is ScanResult.Success -> {
@@ -408,7 +408,7 @@ fun ScanCardScreen(
             },
             scannedVia = when {
                 isFromSharedImage -> "GALLERY_SHARE"
-                capturedBitmap != null -> "CAMERA_AI"
+                capturedBitmap != null -> "CAMERA_OCR"
                 else -> "MANUAL"
             },
             createdAt = System.currentTimeMillis()
@@ -682,7 +682,7 @@ fun ScanCardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = if (isAnalyzing) Icons.Default.AutoAwesome else Icons.Default.Check,
+                                    imageVector = if (isAnalyzing) Icons.Default.Search else Icons.Default.Check,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -1075,7 +1075,7 @@ fun ScanCardScreen(
                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
                 ) {
                     Icon(
-                        imageVector = if (showArtPickerSection) Icons.Default.Close else Icons.Default.AutoAwesome,
+                        imageVector = if (showArtPickerSection) Icons.Default.Close else Icons.Default.Collections,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )

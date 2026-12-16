@@ -83,7 +83,7 @@ jobs:
           gradle-version: ${{ env.GRADLE_VERSION }}
           cache-read-only: false
 
-      - name: Verify No Committed API Keys & Prepare Placeholder Env
+      - name: Verify No Committed API Keys
         shell: bash
         run: |
           if git ls-files --error-unmatch .env >/dev/null 2>&1; then
@@ -91,13 +91,8 @@ jobs:
             exit 1
           fi
           if grep -rnIE "AIza[0-9A-Za-z_-]{35}" app/src/ .env* 2>/dev/null; then
-            echo "Error: Hardcoded Google/Gemini API key detected in repository."
+            echo "Error: Hardcoded Google API key detected in repository."
             exit 1
-          fi
-          if [[ ! -f ".env" && -f ".env.example" ]]; then
-            cp .env.example .env
-          elif [[ ! -f ".env" ]]; then
-            printf 'GEMINI_API_KEY="MY_GEMINI_API_KEY"\n' > .env
           fi
 
       - name: Restore Persistent Signing Keystore
