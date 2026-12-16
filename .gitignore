@@ -15,4 +15,11 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
+google-services.json
 debug.keystore
+*.keystore
+*.jks
+.build-outputs/
+release-apks/

@@ -107,13 +107,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -135,9 +131,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -146,7 +140,6 @@ import androidx.compose.ui.zIndex
 import com.example.data.CardEntity
 import com.example.security.HapticsHelper
 import com.example.ui.components.CreditCardItem
-import com.example.ui.components.LeatherFinish
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -158,64 +151,6 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-/**
- * Precision geometric shape mimicking a modern smartphone's camera teardrop display cutout,
- * seamlessly emerging from the bottom display edge with organic concave fillets.
- */
-class TeardropCameraNotchShape : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val radius = with(density) { 30.dp.toPx() }
-        val cy = with(density) { 32.dp.toPx() }
-
-        val path = Path().apply {
-            moveTo(0f, h)
-            cubicTo(
-                w * 0.12f, h,
-                cx - radius * 1.15f, h * 0.65f,
-                cx - radius, cy
-            )
-            arcTo(
-                rect = Rect(
-                    left = cx - radius,
-                    top = cy - radius,
-                    right = cx + radius,
-                    bottom = cy + radius
-                ),
-                startAngleDegrees = 180f,
-                sweepAngleDegrees = 180f,
-                forceMoveTo = false
-            )
-            cubicTo(
-                cx + radius * 1.15f, h * 0.65f,
-                w * 0.88f, h,
-                w, h
-            )
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        return Outline.Generic(path)
-    }
-}
-
-/**
- * Creates the iconic scalloped floral / clover border inspired by the Google Pixel
- * Material You Clock Widget, with 8 smooth organic lobes.
- */
-fun createGoogleClockBorderPath(width: Float, height: Float, lobes: Int = 8, lobeDepthRatio: Float = 0.15f): Path {
-    val cx = width / 2f
-    val cy = height / 2f
-    val baseR = min(cx, cy) * 0.90f
-    return createCenteredGoogleClockPath(cx = cx, cy = cy, baseR = baseR, lobes = lobes, lobeDepthRatio = lobeDepthRatio)
-}
 
 /**
  * Creates the scalloped Google Pixel Clock path centered at arbitrary (cx, cy) with given outer radius [baseR].
@@ -266,10 +201,8 @@ fun WalletHomeScreen(
     onNavigateToSync: () -> Unit,
     onLockWallet: () -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
-    onToggleFavorite: (CardEntity) -> Unit,
     onEditCard: (CardEntity) -> Unit = {},
     onReorderCards: (List<CardEntity>) -> Unit = {},
-    leatherFinish: LeatherFinish,
     isOverlayOpen: Boolean = false,
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
@@ -799,8 +732,9 @@ fun WalletHomeScreen(
                 )
                 val maxRadiusPx = maxOf(availableWidthPx * 0.72f, availableHeightPx * 0.48f)
                 val minRadiusDp = with(density) { minRadiusPx.toDp() }
-                val handleWidthDp = minRadiusDp * 2.15f
-                val handleHeightDp = minRadiusDp * 1.15f
+                val bottomMarginDp = 12.dp
+                val bottomMarginPx = with(density) { bottomMarginDp.toPx() }
+                val handleSizeDp = minRadiusDp * 2.15f
 
                 // Tap-outside area in the upper half of the screen to collapse the expanded plus sign
                 if (pullFraction > 0.6f) {
@@ -824,9 +758,9 @@ fun WalletHomeScreen(
                     val cx = size.width / 2f
                     val currentRadius = minRadiusPx + (maxRadiusPx - minRadiusPx) * pullFraction
 
-                    // At pullFraction = 0f, center sits right near the bottom edge so the scalloped dome and full '+' rise clearly
+                    // At pullFraction = 0f, the full scalloped circle sits cleanly at bottom center above the nav bar
                     // At pullFraction = 1f, the top edge of the scalloped plus sign lands right at half screen (0.45 * height)
-                    val startCy = size.height - (minRadiusPx * 0.08f)
+                    val startCy = size.height - minRadiusPx - bottomMarginPx
                     val targetCy = (size.height * 0.45f) + (maxRadiusPx * 0.92f)
                     val cy = startCy + (targetCy - startCy) * pullFraction
 
@@ -852,46 +786,46 @@ fun WalletHomeScreen(
                         )
                     }
 
-                    // Central '+' cross scaled with screen size and centered cleanly above the bottom edge
+                    // '+' cross drawn at the exact geometric center (cx, cy) of the scalloped circle
                     if (plusCrossAlpha > 0.01f) {
-                        val plusCy = cy - (minRadiusPx * 0.36f * (1f - pullFraction))
-                        val plusHalfArm = (minRadiusPx * 0.27f) + ((minRadiusPx * 0.45f) * pullFraction)
-                        val plusStrokeWidth = (minRadiusPx * 0.068f).coerceIn(3.dp.toPx(), 6.dp.toPx()) + (4.dp.toPx() * pullFraction)
+                        val plusHalfArm = (minRadiusPx * 0.30f) + ((minRadiusPx * 0.42f) * pullFraction)
+                        val plusStrokeWidth = (minRadiusPx * 0.072f).coerceIn(3.dp.toPx(), 6.5.dp.toPx()) + (4.dp.toPx() * pullFraction)
 
                         drawLine(
                             color = primaryColor.copy(alpha = plusCrossAlpha),
-                            start = Offset(cx - plusHalfArm, plusCy),
-                            end = Offset(cx + plusHalfArm, plusCy),
+                            start = Offset(cx - plusHalfArm, cy),
+                            end = Offset(cx + plusHalfArm, cy),
                             strokeWidth = plusStrokeWidth,
                             cap = StrokeCap.Round
                         )
                         drawLine(
                             color = primaryColor.copy(alpha = plusCrossAlpha),
-                            start = Offset(cx, plusCy - plusHalfArm),
-                            end = Offset(cx, plusCy + plusHalfArm),
+                            start = Offset(cx, cy - plusHalfArm),
+                            end = Offset(cx, cy + plusHalfArm),
                             strokeWidth = plusStrokeWidth,
                             cap = StrokeCap.Round
                         )
                     }
                 }
 
-                // Bottom-up drag handle strictly scoped to the visible '+' sign bounds
+                // Bottom-up drag handle strictly scoped to the circular '+' badge bounds
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .size(width = handleWidthDp, height = handleHeightDp)
+                        .padding(bottom = bottomMarginDp)
+                        .size(handleSizeDp)
                         .testTag("add_card_plus_handle")
                         .pointerInput(minRadiusPx) {
                             val pullTouchSlop = viewConfiguration.touchSlop
-                            val hitRadiusPx = minRadiusPx * 1.12f
+                            val hitRadiusPx = minRadiusPx * 1.05f
                             val centerX = size.width / 2f
-                            val bottomY = size.height.toFloat()
+                            val centerY = size.height / 2f
 
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 // When sheet is already expanded, let the sheet handle interactions/dismissal
                                 if (addCardDragOffset.value > 20f) return@awaitEachGesture
-                                val distFromCenter = hypot(down.position.x - centerX, down.position.y - bottomY)
+                                val distFromCenter = hypot(down.position.x - centerX, down.position.y - centerY)
                                 if (distFromCenter > hitRadiusPx) return@awaitEachGesture
 
                                 var totalDragY = 0f
@@ -1169,42 +1103,6 @@ fun WalletHomeScreen(
             )
         }
     }
-}
-
-/**
- * Backward compatibility wrapper for callers referencing the old name.
- */
-@Composable
-fun SamsungWalletHomeScreen(
-    cards: List<CardEntity>,
-    onAddNewCard: () -> Unit,
-    onNavigateToSettings: () -> Unit,
-    onNavigateToSync: () -> Unit,
-    onLockWallet: () -> Unit,
-    onDeleteCard: (CardEntity) -> Unit,
-    onToggleFavorite: (CardEntity) -> Unit,
-    onEditCard: (CardEntity) -> Unit = {},
-    onReorderCards: (List<CardEntity>) -> Unit = {},
-    leatherFinish: LeatherFinish,
-    isOverlayOpen: Boolean = false,
-    haptics: HapticsHelper? = null,
-    modifier: Modifier = Modifier
-) {
-    WalletHomeScreen(
-        cards = cards,
-        onAddNewCard = onAddNewCard,
-        onNavigateToSettings = onNavigateToSettings,
-        onNavigateToSync = onNavigateToSync,
-        onLockWallet = onLockWallet,
-        onDeleteCard = onDeleteCard,
-        onToggleFavorite = onToggleFavorite,
-        onEditCard = onEditCard,
-        onReorderCards = onReorderCards,
-        leatherFinish = leatherFinish,
-        isOverlayOpen = isOverlayOpen,
-        haptics = haptics,
-        modifier = modifier
-    )
 }
 
 /**
@@ -2140,11 +2038,11 @@ private fun VerticalStackedCardsView(
             }
         }
 
-        // Generous bottom clearance above system navigation bar so full details scroll cleanly to the bottom
+        // Generous bottom clearance above system navigation bar so full details and bottom card scroll cleanly above the '+' circle
         Spacer(
             modifier = Modifier
                 .navigationBarsPadding()
-                .height(if (activeCard != null) 40.dp else 84.dp)
+                .height(if (activeCard != null) 40.dp else 132.dp)
         )
     }
 }

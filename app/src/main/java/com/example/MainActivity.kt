@@ -14,12 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,15 +25,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,11 +35,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,10 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,9 +57,6 @@ import com.example.security.BiometricAuthManager
 import com.example.ui.AppScreen
 import com.example.ui.WalletViewModel
 import android.widget.Toast
-import com.example.ui.screens.AddCardChooserBottomSheet
-import com.example.ui.screens.CardDetailBottomSheet
-import com.example.ui.screens.EditCardDialog
 import com.example.ui.screens.EditCardScreen
 import com.example.ui.screens.NfcCardDetectedDialog
 import com.example.ui.screens.NfcScanScreen
@@ -281,14 +263,12 @@ fun MainAppContent(
     val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val pixelAccent by viewModel.pixelAccent.collectAsState()
-    val leatherFinish by viewModel.leatherFinish.collectAsState()
     val isHapticsEnabled by viewModel.isHapticsEnabled.collectAsState()
     val hapticSensitivity by viewModel.hapticSensitivity.collectAsState()
     val scannedPhysicalCard by viewModel.scannedPhysicalCard.collectAsState()
     val pendingSharedImage by viewModel.pendingSharedImage.collectAsState()
     val isOnlineCardArtEnabled by viewModel.isOnlineCardArtEnabled.collectAsState()
     val selectedCardForEdit by viewModel.selectedCardForEdit.collectAsState()
-    val selectedCardForDetail by viewModel.selectedCardForDetail.collectAsState()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
     val appUpdateInfo by viewModel.appUpdateInfo.collectAsState()
     val isCheckingForUpdates by viewModel.isCheckingForUpdates.collectAsState()
@@ -296,7 +276,6 @@ fun MainAppContent(
     val showUpdatePromptOnLaunch by viewModel.showUpdatePromptOnLaunch.collectAsState()
     var showUpdateDetailsDialog by remember { mutableStateOf(false) }
 
-    var showAddCardChooser by remember { mutableStateOf(false) }
     var startInManualMode by remember { mutableStateOf(false) }
 
     val haptics = if (isHapticsEnabled) viewModel.haptics else null
@@ -357,17 +336,13 @@ fun MainAppContent(
                         onDeleteCard = {
                             viewModel.deleteCard(it)
                         },
-                        onToggleFavorite = {
-                            viewModel.toggleFavorite(it)
-                        },
                         onEditCard = {
                             viewModel.openCardEdit(it)
                         },
                         onReorderCards = {
                             viewModel.reorderCards(it)
                         },
-                        leatherFinish = leatherFinish,
-                        isOverlayOpen = (selectedCardForEdit != null || selectedCardForDetail != null || scannedPhysicalCard != null),
+                        isOverlayOpen = (selectedCardForEdit != null || scannedPhysicalCard != null),
                         haptics = haptics
                     )
                 }
@@ -435,28 +410,6 @@ fun MainAppContent(
                 }
             }
 
-            // Add Card Chooser Bottom Sheet (Camera AI vs NFC vs Manual)
-            if (showAddCardChooser) {
-                AddCardChooserBottomSheet(
-                    onDismiss = { showAddCardChooser = false },
-                    onChooseCameraScan = {
-                        showAddCardChooser = false
-                        startInManualMode = false
-                        viewModel.navigateTo(AppScreen.SCAN_CAMERA)
-                    },
-                    onChooseNfcScan = {
-                        showAddCardChooser = false
-                        viewModel.navigateTo(AppScreen.SCAN_NFC)
-                    },
-                    onChooseManualEntry = {
-                        showAddCardChooser = false
-                        startInManualMode = true
-                        viewModel.navigateTo(AppScreen.SCAN_CAMERA)
-                    },
-                    haptics = haptics
-                )
-            }
-
             // Physical NFC Card Detected Modal Dialog (Hardware NFC Scanning)
             if (scannedPhysicalCard != null) {
                 NfcCardDetectedDialog(
@@ -482,18 +435,6 @@ fun MainAppContent(
                     onDismiss = { viewModel.closeCardEdit() },
                     onSaveCard = { viewModel.updateCard(it) },
                     onEnableOnlineCardArt = { viewModel.toggleOnlineCardArt(true) },
-                    haptics = haptics
-                )
-            }
-
-            // Card Detail Bottom Sheet
-            if (selectedCardForDetail != null) {
-                CardDetailBottomSheet(
-                    card = selectedCardForDetail!!,
-                    onDismiss = { viewModel.closeCardDetail() },
-                    onDeleteCard = { viewModel.deleteCard(it) },
-                    onToggleFavorite = { viewModel.toggleFavorite(it) },
-                    onEditCard = { viewModel.openCardEdit(it) },
                     haptics = haptics
                 )
             }

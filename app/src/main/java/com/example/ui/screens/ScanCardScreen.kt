@@ -34,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
@@ -51,8 +53,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.RotateLeft
-import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -944,7 +944,7 @@ fun ScanCardScreen(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Default.RotateLeft,
+                                    imageVector = Icons.AutoMirrored.Filled.RotateLeft,
                                     contentDescription = "Rotate Card Image Left",
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -970,7 +970,7 @@ fun ScanCardScreen(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Default.RotateRight,
+                                    imageVector = Icons.AutoMirrored.Filled.RotateRight,
                                     contentDescription = "Rotate Card Image Right",
                                     modifier = Modifier.size(18.dp)
                                 )

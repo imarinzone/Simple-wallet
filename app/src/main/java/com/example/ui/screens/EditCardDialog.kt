@@ -35,6 +35,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -42,8 +44,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.RotateLeft
-import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -379,7 +379,7 @@ fun EditCardScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Default.RotateLeft,
+                                imageVector = Icons.AutoMirrored.Filled.RotateLeft,
                                 contentDescription = "Rotate Card Image Left",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -405,7 +405,7 @@ fun EditCardScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Default.RotateRight,
+                                imageVector = Icons.AutoMirrored.Filled.RotateRight,
                                 contentDescription = "Rotate Card Image Right",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1075,28 +1075,4 @@ fun EditCardScreen(
             containerColor = MaterialTheme.colorScheme.surface
         )
     }
-}
-
-/**
- * Backward compatibility alias for any existing callers.
- */
-@Composable
-fun EditCardDialog(
-    card: CardEntity,
-    isOnlineCardArtEnabled: Boolean,
-    onEnableOnlineCardArt: () -> Unit,
-    onSaveCard: (CardEntity) -> Unit,
-    onDismiss: () -> Unit,
-    haptics: HapticsHelper? = null,
-    modifier: Modifier = Modifier
-) {
-    EditCardScreen(
-        card = card,
-        isOnlineCardArtEnabled = isOnlineCardArtEnabled,
-        onEnableOnlineCardArt = onEnableOnlineCardArt,
-        onSaveCard = onSaveCard,
-        onDismiss = onDismiss,
-        haptics = haptics,
-        modifier = modifier
-    )
 }

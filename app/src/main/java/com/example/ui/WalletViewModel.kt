@@ -15,8 +15,6 @@ import com.example.data.WalletRepository
 import com.example.security.BiometricAuthManager
 import com.example.security.HapticSensitivity
 import com.example.security.HapticsHelper
-import com.example.ui.components.LeatherFinish
-import com.example.ui.components.LeatherFinishes
 import com.example.ui.screens.ThemeMode
 import com.example.ui.theme.PixelAccentColor
 import kotlinx.coroutines.Dispatchers
@@ -58,12 +56,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     private val _currentScreen = MutableStateFlow(AppScreen.WALLET_HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
 
-    private val _isWalletOpen = MutableStateFlow(false)
-    val isWalletOpen: StateFlow<Boolean> = _isWalletOpen.asStateFlow()
-
-    private val _selectedCardForDetail = MutableStateFlow<CardEntity?>(null)
-    val selectedCardForDetail: StateFlow<CardEntity?> = _selectedCardForDetail.asStateFlow()
-
     // Biometric login is automatically enabled when the device has fingerprint/screen lock set,
     // unless the user has explicitly turned it off in Settings.
     private val initialBiometricEnabled: Boolean = if (prefs.contains("pref_biometric_enabled")) {
@@ -98,9 +90,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         }
     )
     val pixelAccent: StateFlow<PixelAccentColor> = _pixelAccent.asStateFlow()
-
-    private val _leatherFinish = MutableStateFlow(LeatherFinishes[0])
-    val leatherFinish: StateFlow<LeatherFinish> = _leatherFinish.asStateFlow()
 
     private val _isHapticsEnabled = MutableStateFlow(true)
     val isHapticsEnabled: StateFlow<Boolean> = _isHapticsEnabled.asStateFlow()
@@ -202,7 +191,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onPhysicalNfcCardScanned(card: CardEntity) {
         _scannedPhysicalCard.value = card
-        _isWalletOpen.value = true
         _isLocked.value = false
     }
 
@@ -225,7 +213,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
                     requestId = System.nanoTime(),
                     bitmap = decodedBitmap
                 )
-                _selectedCardForDetail.value = null
                 _selectedCardForEdit.value = null
                 _scannedPhysicalCard.value = null
                 _currentScreen.value = AppScreen.SCAN_CAMERA
@@ -250,21 +237,8 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         _currentScreen.value = screen
     }
 
-    fun toggleWalletOpen() {
-        _isWalletOpen.value = !_isWalletOpen.value
-    }
-
-    fun openCardDetail(card: CardEntity) {
-        _selectedCardForDetail.value = card
-    }
-
-    fun closeCardDetail() {
-        _selectedCardForDetail.value = null
-    }
-
     fun unlockWallet() {
         _isLocked.value = false
-        _isWalletOpen.value = true
         backgroundedAtElapsedMs = null
         lockedByDeviceScreenOff = false
     }
@@ -272,7 +246,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun lockWallet() {
         if (_isBiometricEnabled.value) {
             _isLocked.value = true
-            _isWalletOpen.value = false
         }
     }
 
@@ -328,23 +301,12 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
             repository.saveCard(card)
             _pendingSharedImage.value = null
             _currentScreen.value = AppScreen.WALLET_HOME
-            _isWalletOpen.value = true
         }
     }
 
     fun deleteCard(card: CardEntity) {
         viewModelScope.launch {
             repository.deleteCard(card)
-            if (_selectedCardForDetail.value?.id == card.id) {
-                _selectedCardForDetail.value = null
-            }
-        }
-    }
-
-    fun toggleFavorite(card: CardEntity) {
-        viewModelScope.launch {
-            repository.saveCard(card)
-            _selectedCardForDetail.value = card
         }
     }
 
@@ -362,10 +324,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun setPixelAccent(accent: PixelAccentColor) {
         _pixelAccent.value = accent
         prefs.edit().putString("pref_pixel_accent", accent.name).apply()
-    }
-
-    fun setLeatherFinish(finish: LeatherFinish) {
-        _leatherFinish.value = finish
     }
 
     fun toggleBiometricEnabled(enabled: Boolean) {
@@ -399,7 +357,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openCardEdit(card: CardEntity) {
-        _selectedCardForDetail.value = null
         _selectedCardForEdit.value = card
     }
 
@@ -410,29 +367,8 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun updateCard(updatedCard: CardEntity) {
         viewModelScope.launch {
             repository.saveCard(updatedCard)
-            if (_selectedCardForDetail.value?.id == updatedCard.id) {
-                _selectedCardForDetail.value = updatedCard
-            }
             if (_selectedCardForEdit.value?.id == updatedCard.id) {
                 _selectedCardForEdit.value = null
-            }
-            haptics.success()
-        }
-    }
-
-    fun updateCardArtwork(card: CardEntity, artworkUrl: String, primaryColorHex: String? = null, gradientEndHex: String? = null) {
-        viewModelScope.launch {
-            val updated = card.copy(
-                cardArtUrl = artworkUrl,
-                themeColorHex = primaryColorHex ?: card.themeColorHex,
-                gradientEndHex = gradientEndHex ?: card.gradientEndHex
-            )
-            repository.saveCard(updated)
-            if (_selectedCardForDetail.value?.id == card.id) {
-                _selectedCardForDetail.value = updated
-            }
-            if (_selectedCardForEdit.value?.id == card.id) {
-                _selectedCardForEdit.value = updated
             }
             haptics.success()
         }
