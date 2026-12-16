@@ -154,6 +154,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -460,91 +461,11 @@ fun WalletHomeScreen(
 
     // Show the half-visible plus sign on home screen ONLY when no card is selected or being reordered
     val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null && !isReorderingCard
-    val currentIsReordering by rememberUpdatedState(isReorderingCard)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .pointerInput(isPlusSignOn, cards.isEmpty()) {
-                if (!isPlusSignOn) return@pointerInput
-                val bottomHandleZonePx = with(density) { 92.dp.toPx() }
-                val pullTouchSlop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val startedWhileOpen = addCardDragOffset.value > 130f
-
-                    // When collapsed and cards exist, ONLY allow pulling up from the bottom '+' handle zone
-                    // so scrolling through the card stack NEVER accidentally opens the Add Card widget.
-                    if (!startedWhileOpen && cards.isNotEmpty() && down.position.y < (size.height - bottomHandleZonePx)) {
-                        return@awaitEachGesture
-                    }
-
-                    var totalDragY = 0f
-                    var totalDragX = 0f
-                    var isDraggingVertical = false
-
-                    while (true) {
-                        if (currentIsReordering) break
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed || currentIsReordering) break
-
-                        val delta = change.positionChange()
-                        totalDragY += delta.y
-                        totalDragX += delta.x
-
-                        // If the user is holding still (long-press), yield completely
-                        if (!isDraggingVertical && !startedWhileOpen && (change.uptimeMillis - down.uptimeMillis) > 250L) {
-                            break
-                        }
-
-                        // Allow dragging up from the bottom '+' zone to expand, or dragging down when expanded to collapse
-                        if (!isDraggingVertical && abs(totalDragY) > pullTouchSlop && abs(totalDragY) > abs(totalDragX) * 1.25f) {
-                            if ((!startedWhileOpen && totalDragY < 0f) || (startedWhileOpen && totalDragY > 0f)) {
-                                isDraggingVertical = true
-                            }
-                        }
-
-                        if (isDraggingVertical) {
-                            change.consume()
-                            val nextPull = (addCardDragOffset.value - delta.y * 1.15f).coerceIn(0f, maxAddDragOffset)
-                            coroutineScope.launch {
-                                addCardDragOffset.snapTo(nextPull)
-                            }
-                            if (abs(nextPull - lastAddCardHapticMilestone) >= 18f) {
-                                haptics?.cardDragTick()
-                                lastAddCardHapticMilestone = nextPull
-                            }
-                        }
-                    }
-
-                    if (isDraggingVertical) {
-                        val currentPull = addCardDragOffset.value
-                        val expandThreshold = if (startedWhileOpen) 180f else 75f
-                        if (currentPull >= expandThreshold) {
-                            // Settle at half-screen expanded state with the Add Card screen merged inside!
-                            haptics?.cardDraw()
-                            coroutineScope.launch {
-                                addCardDragOffset.animateTo(
-                                    maxAddDragOffset,
-                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                                )
-                            }
-                        } else {
-                            // Collapse back to the bottom '+' button
-                            haptics?.stackCollapse()
-                            coroutineScope.launch {
-                                addCardDragOffset.animateTo(
-                                    0f,
-                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                                )
-                            }
-                        }
-                        lastAddCardHapticMilestone = 0f
-                    }
-                }
-            }
     ) {
         Column(
             modifier = Modifier
@@ -734,7 +655,7 @@ fun WalletHomeScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Swipe up from the bottom or tap the + button to scan a card with AI Camera, NFC, or manual entry.",
+                                    text = "Drag up from the + sign at the bottom or tap below to scan a card with AI Camera, NFC, or manual entry.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -862,12 +783,25 @@ fun WalletHomeScreen(
             val plusCrossAlpha = (1f - (pullFraction / 0.45f)).coerceIn(0f, 1f)
             val addCardTextAlpha = ((pullFraction - 0.25f) / 0.75f).coerceIn(0f, 1f)
 
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentAlignment = Alignment.BottomCenter
+                    .navigationBarsPadding()
             ) {
+                val availableWidthPx = constraints.maxWidth.toFloat()
+                val availableHeightPx = constraints.maxHeight.toFloat()
+                val minScreenDimPx = min(availableWidthPx, availableHeightPx)
+
+                // Scale the bottom '+' badge proportionally to the Android screen size
+                val minRadiusPx = (minScreenDimPx * 0.135f).coerceIn(
+                    with(density) { 46.dp.toPx() },
+                    with(density) { 80.dp.toPx() }
+                )
+                val maxRadiusPx = maxOf(availableWidthPx * 0.72f, availableHeightPx * 0.48f)
+                val minRadiusDp = with(density) { minRadiusPx.toDp() }
+                val handleWidthDp = minRadiusDp * 2.15f
+                val handleHeightDp = minRadiusDp * 1.15f
+
                 // Tap-outside area in the upper half of the screen to collapse the expanded plus sign
                 if (pullFraction > 0.6f) {
                     Box(
@@ -885,17 +819,15 @@ fun WalletHomeScreen(
                     )
                 }
 
-                // Canvas drawing the scalloped plus sign: half-visible at the bottom when at rest, expanding ONLY till half screen
+                // Canvas drawing the scalloped plus sign: scaled by screen size at bottom center, expanding up to half screen
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
-                    val minRadius = 32.dp.toPx()
-                    val maxRadius = maxOf(size.width * 0.72f, size.height * 0.48f)
-                    val currentRadius = minRadius + (maxRadius - minRadius) * pullFraction
+                    val currentRadius = minRadiusPx + (maxRadiusPx - minRadiusPx) * pullFraction
 
-                    // At pullFraction = 0f, startCy = size.height so the plus sign is centered right on the bottom edge (top half visible)
+                    // At pullFraction = 0f, center sits right near the bottom edge so the scalloped dome and full '+' rise clearly
                     // At pullFraction = 1f, the top edge of the scalloped plus sign lands right at half screen (0.45 * height)
-                    val startCy = size.height
-                    val targetCy = (size.height * 0.45f) + (maxRadius * 0.92f)
+                    val startCy = size.height - (minRadiusPx * 0.08f)
+                    val targetCy = (size.height * 0.45f) + (maxRadiusPx * 0.92f)
                     val cy = startCy + (targetCy - startCy) * pullFraction
 
                     rotate(currentRotation, pivot = Offset(cx, cy)) {
@@ -920,11 +852,11 @@ fun WalletHomeScreen(
                         )
                     }
 
-                    // Central '+' cross positioned so its top half and horizontal bar are clearly visible at the bottom edge
+                    // Central '+' cross scaled with screen size and centered cleanly above the bottom edge
                     if (plusCrossAlpha > 0.01f) {
-                        val plusCy = cy - (3.dp.toPx() * (1f - pullFraction))
-                        val plusHalfArm = 11.dp.toPx() + (32.dp.toPx() * pullFraction)
-                        val plusStrokeWidth = 2.8.dp.toPx() + (4.dp.toPx() * pullFraction)
+                        val plusCy = cy - (minRadiusPx * 0.36f * (1f - pullFraction))
+                        val plusHalfArm = (minRadiusPx * 0.27f) + ((minRadiusPx * 0.45f) * pullFraction)
+                        val plusStrokeWidth = (minRadiusPx * 0.068f).coerceIn(3.dp.toPx(), 6.dp.toPx()) + (4.dp.toPx() * pullFraction)
 
                         drawLine(
                             color = primaryColor.copy(alpha = plusCrossAlpha),
@@ -943,12 +875,147 @@ fun WalletHomeScreen(
                     }
                 }
 
-                // Merged Add Card Screen inside the half-screen plus sign with smooth fading animation
+                // Bottom-up drag handle strictly scoped to the visible '+' sign bounds
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .size(width = handleWidthDp, height = handleHeightDp)
+                        .testTag("add_card_plus_handle")
+                        .pointerInput(minRadiusPx) {
+                            val pullTouchSlop = viewConfiguration.touchSlop
+                            val hitRadiusPx = minRadiusPx * 1.12f
+                            val centerX = size.width / 2f
+                            val bottomY = size.height.toFloat()
+
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                // When sheet is already expanded, let the sheet handle interactions/dismissal
+                                if (addCardDragOffset.value > 20f) return@awaitEachGesture
+                                val distFromCenter = hypot(down.position.x - centerX, down.position.y - bottomY)
+                                if (distFromCenter > hitRadiusPx) return@awaitEachGesture
+
+                                var totalDragY = 0f
+                                var totalDragX = 0f
+                                var isPullingUp = false
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        if (isPullingUp) change.consume()
+                                        break
+                                    }
+
+                                    val delta = change.positionChange()
+                                    totalDragY += delta.y
+                                    totalDragX += delta.x
+
+                                    // Require dragging from bottom up while touching the '+' sign (never open from a stray tap or card scroll)
+                                    if (!isPullingUp && -totalDragY > pullTouchSlop && abs(totalDragY) > abs(totalDragX) * 1.25f) {
+                                        isPullingUp = true
+                                        selectedCardId = null
+                                    }
+
+                                    if (isPullingUp) {
+                                        change.consume()
+                                        val nextPull = (addCardDragOffset.value - delta.y * 1.15f).coerceIn(0f, maxAddDragOffset)
+                                        coroutineScope.launch {
+                                            addCardDragOffset.snapTo(nextPull)
+                                        }
+                                        if (abs(nextPull - lastAddCardHapticMilestone) >= 18f) {
+                                            haptics?.cardDragTick()
+                                            lastAddCardHapticMilestone = nextPull
+                                        }
+                                    }
+                                }
+
+                                if (isPullingUp) {
+                                    val currentPull = addCardDragOffset.value
+                                    if (currentPull >= 75f) {
+                                        haptics?.cardDraw()
+                                        coroutineScope.launch {
+                                            addCardDragOffset.animateTo(
+                                                maxAddDragOffset,
+                                                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                            )
+                                        }
+                                    } else {
+                                        haptics?.stackCollapse()
+                                        coroutineScope.launch {
+                                            addCardDragOffset.animateTo(
+                                                0f,
+                                                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                            )
+                                        }
+                                    }
+                                    lastAddCardHapticMilestone = 0f
+                                }
+                            }
+                        }
+                )
+
+                // Merged Add Card Screen inside the half-screen plus sign with smooth fading animation and swipe-down to close
                 if (addCardTextAlpha > 0.01f) {
                     Column(
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .fillMaxHeight(0.48f)
+                            .pointerInput(Unit) {
+                                val pullTouchSlop = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    if (addCardDragOffset.value <= 130f) return@awaitEachGesture
+
+                                    var totalDragY = 0f
+                                    var totalDragX = 0f
+                                    var isPullingDown = false
+
+                                    while (true) {
+                                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            if (isPullingDown) change.consume()
+                                            break
+                                        }
+
+                                        val delta = change.positionChange()
+                                        totalDragY += delta.y
+                                        totalDragX += delta.x
+
+                                        if (!isPullingDown && totalDragY > pullTouchSlop && abs(totalDragY) > abs(totalDragX) * 1.25f) {
+                                            isPullingDown = true
+                                        }
+
+                                        if (isPullingDown) {
+                                            change.consume()
+                                            val nextPull = (addCardDragOffset.value - delta.y * 1.15f).coerceIn(0f, maxAddDragOffset)
+                                            coroutineScope.launch {
+                                                addCardDragOffset.snapTo(nextPull)
+                                            }
+                                        }
+                                    }
+
+                                    if (isPullingDown) {
+                                        if (addCardDragOffset.value >= 180f) {
+                                            coroutineScope.launch {
+                                                addCardDragOffset.animateTo(
+                                                    maxAddDragOffset,
+                                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                                )
+                                            }
+                                        } else {
+                                            haptics?.stackCollapse()
+                                            coroutineScope.launch {
+                                                addCardDragOffset.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             .graphicsLayer {
                                 alpha = addCardTextAlpha
                                 translationY = (1f - addCardTextAlpha) * 28f
@@ -1052,24 +1119,6 @@ fun WalletHomeScreen(
                             )
                         }
                     }
-                }
-
-                // Bottom touch target over the half-visible '+' button when collapsed
-                if (pullFraction < 0.2f) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 76.dp, height = 44.dp)
-                            .clickable {
-                                haptics?.cardDraw()
-                                selectedCardId = null
-                                coroutineScope.launch {
-                                    addCardDragOffset.animateTo(
-                                        maxAddDragOffset,
-                                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                                    )
-                                }
-                            }
-                    )
                 }
             }
         }
