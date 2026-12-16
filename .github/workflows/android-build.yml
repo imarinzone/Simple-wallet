@@ -44,6 +44,8 @@ jobs:
   build:
     name: Build & Sign Release APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Repository
@@ -90,7 +92,9 @@ jobs:
             echo "Error: .env is tracked in git. Remove it from version control."
             exit 1
           fi
-          if grep -rnIE "AIza[0-9A-Za-z_-]{35}" app/src/ .env* 2>/dev/null; then
+          shopt -s nullglob
+          ENV_FILES=(.env*)
+          if grep -rnIE "AIza[0-9A-Za-z_-]{35}" app/src/ "${ENV_FILES[@]}" 2>/dev/null; then
             echo "Error: Hardcoded Google API key detected in repository."
             exit 1
           fi
@@ -127,12 +131,22 @@ jobs:
             RESOLVED_STORE_PASSWORD="android"
             RESOLVED_KEY_ALIAS="upload"
             RESOLVED_KEY_PASSWORD="android"
-            keytool -changealias \
-              -keystore "${KEYSTORE_FILE}" \
-              -storepass "${RESOLVED_STORE_PASSWORD}" \
-              -alias "androiddebugkey" \
-              -destalias "${RESOLVED_KEY_ALIAS}" \
-              -keypass "${RESOLVED_KEY_PASSWORD}"
+            EXISTING_ALIAS=$(keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${RESOLVED_STORE_PASSWORD}" 2>/dev/null | awk -F',' '/PrivateKeyEntry/{print $1; exit}' || true)
+            if [[ -n "${EXISTING_ALIAS}" && "${EXISTING_ALIAS}" != "${RESOLVED_KEY_ALIAS}" ]]; then
+              keytool -changealias \
+                -keystore "${KEYSTORE_FILE}" \
+                -storepass "${RESOLVED_STORE_PASSWORD}" \
+                -alias "${EXISTING_ALIAS}" \
+                -destalias "${RESOLVED_KEY_ALIAS}" \
+                -keypass "${RESOLVED_KEY_PASSWORD}"
+            elif [[ -z "${EXISTING_ALIAS}" ]]; then
+              keytool -changealias \
+                -keystore "${KEYSTORE_FILE}" \
+                -storepass "${RESOLVED_STORE_PASSWORD}" \
+                -alias "androiddebugkey" \
+                -destalias "${RESOLVED_KEY_ALIAS}" \
+                -keypass "${RESOLVED_KEY_PASSWORD}" || true
+            fi
           else
             echo "Error: No signing keystore or debug.keystore.base64 found."
             exit 1
@@ -141,7 +155,9 @@ jobs:
           echo "Verified Release Signing Certificate Fingerprints:"
           KEYTOOL_OUTPUT=$(keytool -list -v -keystore "${KEYSTORE_FILE}" -storepass "${RESOLVED_STORE_PASSWORD}" -alias "${RESOLVED_KEY_ALIAS}")
           printf '%s\n' "$KEYTOOL_OUTPUT" | grep -E "Alias name|SHA1:|SHA256:" || true
+          CERT_SHA1=$(printf '%s\n' "$KEYTOOL_OUTPUT" | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' | head -n 1)
 
+          echo "sha1=${CERT_SHA1}" >> "$GITHUB_OUTPUT"
           echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
           echo "STORE_PASSWORD=${RESOLVED_STORE_PASSWORD}" >> "$GITHUB_ENV"
           echo "KEY_ALIAS=${RESOLVED_KEY_ALIAS}" >> "$GITHUB_ENV"
@@ -161,7 +177,11 @@ jobs:
           elif [[ -n "${{ inputs.version_tag }}" ]]; then
             RAW_TAG="${{ inputs.version_tag }}"
           else
-            RAW_TAG="v1.2.${RUN_NUM}"
+            PATCH_CANDIDATE="${RUN_NUM}"
+            while git rev-parse -q --verify "refs/tags/v1.2.${PATCH_CANDIDATE}" >/dev/null 2>&1; do
+              PATCH_CANDIDATE=$((PATCH_CANDIDATE + 1))
+            done
+            RAW_TAG="v1.2.${PATCH_CANDIDATE}"
           fi
 
           if [[ "${RAW_TAG}" != v* && "${RAW_TAG}" != V* ]]; then
@@ -269,26 +289,54 @@ jobs:
           success() && (
             github.event_name == 'release' ||
             github.ref_type == 'tag' ||
-            (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
+            (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref_name == github.event.repository.default_branch)) ||
             (github.event_name == 'workflow_dispatch' && inputs.create_github_release != false)
           )
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.versioning.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: "${{ env.APP_NAME }} ${{ steps.versioning.outputs.tag }}"
-          body: |
-            ## One Wallet ${{ steps.versioning.outputs.tag }}
-
-            ### Installation Note
-            This release is signed with the persistent One Wallet signing certificate (`SHA-1: A8:36:08:DC:BB:68:C7:CC:61:3A:96:28:F9:F9:C8:0F:E7:B5:AA:85`) so future releases install directly as in-place updates without losing your cards.
-
-            If upgrading from an older APK that was signed with a temporary fallback certificate, uninstall that previous build **once** before installing this release—every release after this will update in-place cleanly.
-          files: |
-            release-apks/*.apk
-            release-apks/*.sha256
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ inputs.prerelease == true }}
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.versioning.outputs.tag }}
+          RELEASE_TITLE: "${{ env.APP_NAME }} ${{ steps.versioning.outputs.tag }}"
+          CERT_SHA1: ${{ steps.keystore.outputs.sha1 }}
+          IS_PRERELEASE: ${{ inputs.prerelease == true }}
+        run: |
+          shopt -s nullglob
+          ASSETS=(release-apks/*.apk release-apks/*.sha256)
+          if [[ ${#ASSETS[@]} -eq 0 ]]; then
+            echo "Error: No release APK or checksum files found in release-apks/."
+            exit 1
+          fi
+
+          NOTES_FILE="$(mktemp)"
+          printf '%s\n' \
+            "## One Wallet ${RELEASE_TAG}" \
+            "" \
+            "### Installation Note" \
+            "This release is signed with the persistent One Wallet signing certificate (\`SHA-1: ${CERT_SHA1:-93:E3:30:34:FA:07:8B:29:14:8D:E3:08:96:D4:12:14:04:F1:F4:CE}\`) so future releases install directly as in-place updates without losing your cards." \
+            "" \
+            "If upgrading from an older APK that was signed with a temporary fallback certificate, uninstall that previous build **once** before installing this release—every release after this will update in-place cleanly." \
+            > "$NOTES_FILE"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists; uploading updated assets..."
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE"
+          else
+            CREATE_ARGS=(
+              "$RELEASE_TAG"
+              "${ASSETS[@]}"
+              --title "$RELEASE_TITLE"
+              --notes-file "$NOTES_FILE"
+            )
+            if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+              CREATE_ARGS+=(--target "${GITHUB_SHA}")
+            fi
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if ! gh release create "${CREATE_ARGS[@]}"; then
+              echo "Error: Failed to create GitHub Release ${RELEASE_TAG}. Check Settings -> Actions -> General -> Workflow permissions (must allow 'Read and write permissions')."
+              exit 1
+            fi
+          fi
+          rm -f "$NOTES_FILE"
