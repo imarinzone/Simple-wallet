@@ -286,7 +286,7 @@ jobs:
             ## One Wallet ${{ steps.versioning.outputs.tag }}
 
             ### Installation Note
-            This release is signed with the persistent One Wallet signing certificate (`SHA-1: 93:E3:30:34:FA:07:8B:29:14:8D:E3:08:96:D4:12:14:04:F1:F4:CE`) so future releases install directly as in-place updates without losing your cards.
+            This release is signed with the persistent One Wallet signing certificate (`SHA-1: A8:36:08:DC:BB:68:C7:CC:61:3A:96:28:F9:F9:C8:0F:E7:B5:AA:85`) so future releases install directly as in-place updates without losing your cards.
 
             If upgrading from an older APK that was signed with a temporary fallback certificate, uninstall that previous build **once** before installing this release—every release after this will update in-place cleanly.
           files: |
