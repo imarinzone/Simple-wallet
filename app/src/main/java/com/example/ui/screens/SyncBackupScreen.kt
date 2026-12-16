@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CardEntity
+import com.example.data.StackEntity
 import com.example.data.WalletRepository
 import com.example.security.HapticsHelper
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -64,6 +65,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SyncBackupScreen(
     cards: List<CardEntity>,
+    stacks: List<StackEntity> = emptyList(),
     repository: WalletRepository,
     onNavigateBack: () -> Unit,
     haptics: HapticsHelper? = null,
@@ -201,7 +203,11 @@ fun SyncBackupScreen(
                                 return@Button
                             }
                             coroutineScope.launch {
-                                val encryptedJson = repository.exportEncryptedBackupJson(cards, exportPassphrase)
+                                val encryptedJson = repository.exportEncryptedBackupJson(
+                                    cards = cards,
+                                    passphrase = exportPassphrase,
+                                    stacks = stacks
+                                )
                                 generatedBackupPayload = encryptedJson
                                 clipboardManager.setText(AnnotatedString(encryptedJson))
                                 haptics?.success()

@@ -1,9 +1,9 @@
 package com.example.data
 
-import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,15 +18,86 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-class WalletRepository(private val cardDao: CardDao) {
+class WalletRepository(
+    private val cardDao: CardDao,
+    private val stackDao: StackDao? = null
+) {
 
     val allCards: Flow<List<CardEntity>> = cardDao.getAllCards()
+    val allStacks: Flow<List<StackEntity>> = stackDao?.getAllStacks() ?: flowOf(
+        listOf(StackEntity(id = 1L, name = "Personal", iconKey = StackPurpose.WALLET.key, sortOrder = 0))
+    )
+
+    suspend fun ensureDefaultStack(): Long = withContext(Dispatchers.IO) {
+        val dao = stackDao ?: return@withContext 1L
+        val existing = dao.getAllStacksSync()
+        if (existing.isEmpty()) {
+            dao.insertStack(
+                StackEntity(
+                    id = 1L,
+                    name = "Personal",
+                    iconKey = StackPurpose.WALLET.key,
+                    sortOrder = 0
+                )
+            )
+            1L
+        } else {
+            existing.first().id
+        }
+    }
+
+    suspend fun createStack(name: String, iconKey: String = StackPurpose.WALLET.key): Long = withContext(Dispatchers.IO) {
+        val dao = stackDao ?: return@withContext 1L
+        ensureDefaultStack()
+        val maxOrder = dao.getMaxSortOrder() ?: 0
+        val cleanName = name.trim().ifBlank { "Stack ${maxOrder + 2}" }
+        dao.insertStack(
+            StackEntity(
+                name = cleanName,
+                iconKey = iconKey,
+                sortOrder = maxOrder + 1
+            )
+        )
+    }
+
+    suspend fun renameStack(stack: StackEntity, newName: String, iconKey: String = stack.iconKey) = withContext(Dispatchers.IO) {
+        val dao = stackDao ?: return@withContext
+        val cleanName = newName.trim().ifBlank { stack.name }
+        dao.updateStack(stack.copy(name = cleanName, iconKey = iconKey))
+    }
+
+    suspend fun deleteStackAndMoveCards(stack: StackEntity): Long = withContext(Dispatchers.IO) {
+        val dao = stackDao ?: return@withContext 1L
+        val all = dao.getAllStacksSync()
+        if (all.size <= 1) {
+            return@withContext stack.id
+        }
+        val fallbackStack = all.firstOrNull { it.id != stack.id } ?: return@withContext stack.id
+        cardDao.reassignCardsBetweenStacks(fromStackId = stack.id, toStackId = fallbackStack.id)
+        dao.deleteStack(stack)
+        fallbackStack.id
+    }
+
+    suspend fun moveCardToStack(card: CardEntity, targetStackId: Long) = withContext(Dispatchers.IO) {
+        if (card.stackId == targetStackId) return@withContext
+        val nextSlot = cardDao.getMaxSlotIndexInStack(targetStackId) + 1
+        cardDao.moveCardToStack(
+            cardId = card.id,
+            targetStackId = targetStackId,
+            newSlotIndex = nextSlot
+        )
+    }
 
     suspend fun getCardById(id: Long): Flow<CardEntity?> = cardDao.getCardById(id)
 
     suspend fun saveCard(card: CardEntity): Long = withContext(Dispatchers.IO) {
         if (card.id == 0L) {
-            cardDao.insertCard(card)
+            val resolvedSlot = if (card.slotIndex == 0) {
+                cardDao.getMaxSlotIndexInStack(card.stackId) + 1
+            } else {
+                card.slotIndex
+            }
+            cardDao.insertCard(card.copy(slotIndex = resolvedSlot))
         } else {
             cardDao.updateCard(card)
             card.id
@@ -49,15 +120,32 @@ class WalletRepository(private val cardDao: CardDao) {
     }
 
     /**
-     * Builds raw cards JSON.
+     * Builds raw cards JSON including stacks metadata.
      */
-    fun buildRawCardsJson(cards: List<CardEntity>, backupName: String = "One Wallet Backup"): String {
+    fun buildRawCardsJson(
+        cards: List<CardEntity>,
+        backupName: String = "One Wallet Backup",
+        stacks: List<StackEntity> = emptyList()
+    ): String {
         val root = JSONObject()
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("app", "One Wallet")
         root.put("backupName", backupName)
         root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
         root.put("cardCount", cards.size)
+
+        if (stacks.isNotEmpty()) {
+            val stacksArray = JSONArray()
+            for (s in stacks) {
+                val sObj = JSONObject()
+                sObj.put("id", s.id)
+                sObj.put("name", s.name)
+                sObj.put("iconKey", s.iconKey)
+                sObj.put("sortOrder", s.sortOrder)
+                stacksArray.put(sObj)
+            }
+            root.put("stacks", stacksArray)
+        }
 
         val cardsArray = JSONArray()
         for (c in cards) {
@@ -78,6 +166,7 @@ class WalletRepository(private val cardDao: CardDao) {
             obj.put("cardArtUrl", c.cardArtUrl)
             obj.put("isFavorite", c.isFavorite)
             obj.put("slotIndex", c.slotIndex)
+            obj.put("stackId", c.stackId)
             cardsArray.put(obj)
         }
         root.put("cards", cardsArray)
@@ -90,9 +179,10 @@ class WalletRepository(private val cardDao: CardDao) {
     suspend fun exportEncryptedBackupJson(
         cards: List<CardEntity>,
         passphrase: String,
-        backupName: String = "One Wallet Backup"
+        backupName: String = "One Wallet Backup",
+        stacks: List<StackEntity> = emptyList()
     ): String = withContext(Dispatchers.IO) {
-        val rawJson = buildRawCardsJson(cards, backupName)
+        val rawJson = buildRawCardsJson(cards, backupName, stacks)
         if (passphrase.isBlank()) {
             return@withContext rawJson
         }
@@ -101,7 +191,7 @@ class WalletRepository(private val cardDao: CardDao) {
         val salt = ByteArray(16)
         random.nextBytes(salt)
 
-        val iv = ByteArray(12) // Standard GCM 96-bit IV
+        val iv = ByteArray(12)
         random.nextBytes(iv)
 
         val keySpec = PBEKeySpec(passphrase.toCharArray(), salt, 10000, 256)
@@ -114,7 +204,7 @@ class WalletRepository(private val cardDao: CardDao) {
         val ciphertext = cipher.doFinal(rawJson.toByteArray(StandardCharsets.UTF_8))
 
         val encryptedRoot = JSONObject()
-        encryptedRoot.put("version", 2)
+        encryptedRoot.put("version", 3)
         encryptedRoot.put("app", "One Wallet")
         encryptedRoot.put("encrypted", true)
         encryptedRoot.put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
@@ -128,7 +218,6 @@ class WalletRepository(private val cardDao: CardDao) {
 
     /**
      * Restores cards from an encrypted or plain backup payload.
-     * Decrypts using the passphrase if encrypted.
      */
     suspend fun restoreEncryptedBackupJson(
         payload: String,
@@ -183,10 +272,33 @@ class WalletRepository(private val cardDao: CardDao) {
             cardDao.deleteAll()
         }
 
+        val stackIdMap = mutableMapOf<Long, Long>()
+        if (root.has("stacks") && stackDao != null) {
+            val stacksArray = root.getJSONArray("stacks")
+            val existingStacks = stackDao.getAllStacksSync()
+            for (i in 0 until stacksArray.length()) {
+                val sObj = stacksArray.getJSONObject(i)
+                val oldId = sObj.optLong("id", 1L)
+                val name = sObj.optString("name", "Personal")
+                val iconKey = sObj.optString("iconKey", StackPurpose.WALLET.key)
+                val sortOrder = sObj.optInt("sortOrder", i)
+                val existingMatch = existingStacks.firstOrNull { it.id == oldId || it.name.equals(name, ignoreCase = true) }
+                val mappedId = if (existingMatch != null) {
+                    existingMatch.id
+                } else {
+                    stackDao.insertStack(StackEntity(name = name, iconKey = iconKey, sortOrder = sortOrder))
+                }
+                stackIdMap[oldId] = mappedId
+            }
+        }
+        val defaultStackId = ensureDefaultStack()
+
         val cardsArray = root.getJSONArray("cards")
         val restoredCards = mutableListOf<CardEntity>()
         for (i in 0 until cardsArray.length()) {
             val obj = cardsArray.getJSONObject(i)
+            val originalStackId = obj.optLong("stackId", 1L)
+            val mappedStackId = stackIdMap[originalStackId] ?: defaultStackId
             val card = CardEntity(
                 title = obj.optString("title", "Imported Card"),
                 cardholderName = obj.optString("cardholderName", ""),
@@ -203,7 +315,8 @@ class WalletRepository(private val cardDao: CardDao) {
                 scannedVia = obj.optString("scannedVia", "BACKUP_RESTORE"),
                 cardArtUrl = obj.optString("cardArtUrl", ""),
                 isFavorite = obj.optBoolean("isFavorite", false),
-                slotIndex = obj.optInt("slotIndex", i)
+                slotIndex = obj.optInt("slotIndex", i),
+                stackId = mappedStackId
             )
             restoredCards.add(card)
         }

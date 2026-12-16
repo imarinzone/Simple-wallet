@@ -42,4 +42,13 @@ interface CardDao {
 
     @Query("SELECT COUNT(*) FROM cards")
     suspend fun getCount(): Int
+
+    @Query("SELECT COALESCE(MAX(slotIndex), -1) FROM cards WHERE stackId = :stackId")
+    suspend fun getMaxSlotIndexInStack(stackId: Long): Int
+
+    @Query("UPDATE cards SET stackId = :targetStackId, slotIndex = :newSlotIndex WHERE id = :cardId")
+    suspend fun moveCardToStack(cardId: Long, targetStackId: Long, newSlotIndex: Int)
+
+    @Query("UPDATE cards SET stackId = :toStackId WHERE stackId = :fromStackId")
+    suspend fun reassignCardsBetweenStacks(fromStackId: Long, toStackId: Long)
 }

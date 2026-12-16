@@ -93,9 +93,12 @@ import com.example.data.CardBinLookupEngine
 import com.example.data.CardEntity
 import com.example.data.PaymentNetwork
 import com.example.data.SharedImageHelper
+import com.example.data.StackEntity
+import com.example.data.StackPurpose
 import com.example.security.HapticsHelper
 import com.example.ui.components.BinDetectionBanner
 import com.example.ui.components.CreditCardItem
+import com.example.ui.components.stackPurposeIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,6 +117,7 @@ fun EditCardScreen(
     onEnableOnlineCardArt: () -> Unit,
     onSaveCard: (CardEntity) -> Unit,
     onDismiss: () -> Unit,
+    stacks: List<StackEntity> = emptyList(),
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
 ) {
@@ -135,6 +139,7 @@ fun EditCardScreen(
     var themeColorHex by remember { mutableStateOf(card.themeColorHex) }
     var gradientEndHex by remember { mutableStateOf(card.gradientEndHex) }
     var notes by remember { mutableStateOf(card.notes) }
+    var selectedStackId by remember(card.id) { mutableStateOf(card.stackId) }
 
     val isNfcOrigin = remember(card.scannedVia, card.nfcTagUid) {
         card.scannedVia.equals("NFC", ignoreCase = true) || card.nfcTagUid.isNotBlank()
@@ -239,7 +244,8 @@ fun EditCardScreen(
         cardArtUrl = cardArtUrl,
         themeColorHex = themeColorHex,
         gradientEndHex = gradientEndHex,
-        notes = notes
+        notes = notes,
+        stackId = selectedStackId
     )
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -269,7 +275,8 @@ fun EditCardScreen(
             cardArtUrl = cardArtUrl,
             themeColorHex = themeColorHex,
             gradientEndHex = gradientEndHex,
-            notes = notes
+            notes = notes,
+            stackId = selectedStackId
         )
         haptics?.success()
         onSaveCard(updated)
@@ -755,6 +762,59 @@ fun EditCardScreen(
             Spacer(modifier = Modifier.height(18.dp))
 
             // ================= 3. EDITABLE FORM FIELDS (NO COPY BUTTONS) =================
+            if (stacks.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Wallet Stack",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        stacks.forEachIndexed { index, stack ->
+                            val isSelected = selectedStackId == stack.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptics?.cardSelect()
+                                    selectedStackId = stack.id
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = stackPurposeIcon(StackPurpose.fromKey(stack.iconKey)),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "${index + 1} • ${stack.name}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("edit_stack_chip_${index + 1}"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },

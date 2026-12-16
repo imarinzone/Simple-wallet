@@ -11,6 +11,9 @@ import com.example.data.AppUpdateInfo
 import com.example.data.AppUpdateService
 import com.example.data.CardEntity
 import com.example.data.SharedImageHelper
+import com.example.data.StackEntity
+import com.example.data.StackPurpose
+import com.example.data.StackRailSide
 import com.example.data.WalletRepository
 import com.example.security.BiometricAuthManager
 import com.example.security.HapticSensitivity
@@ -42,7 +45,7 @@ enum class AppScreen {
 class WalletViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getInstance(application)
-    val repository = WalletRepository(database.cardDao())
+    val repository = WalletRepository(database.cardDao(), database.stackDao())
     val haptics = HapticsHelper(application)
     private val prefs = application.getSharedPreferences("wallet_security_prefs", Context.MODE_PRIVATE)
 
@@ -52,6 +55,25 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+    val stacks: StateFlow<List<StackEntity>> = repository.allStacks
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = listOf(StackEntity(id = 1L, name = "Personal", iconKey = StackPurpose.WALLET.key, sortOrder = 0))
+        )
+
+    private val _activeStackId = MutableStateFlow(prefs.getLong("pref_active_stack_id", 1L))
+    val activeStackId: StateFlow<Long> = _activeStackId.asStateFlow()
+
+    private val _stackRailSide = MutableStateFlow(
+        try {
+            StackRailSide.valueOf(prefs.getString("pref_stack_rail_side", StackRailSide.LEFT.name) ?: StackRailSide.LEFT.name)
+        } catch (_: Exception) {
+            StackRailSide.LEFT
+        }
+    )
+    val stackRailSide: StateFlow<StackRailSide> = _stackRailSide.asStateFlow()
 
     private val _currentScreen = MutableStateFlow(AppScreen.WALLET_HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
@@ -148,6 +170,13 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         haptics.hapticLevel = _hapticLevel.value
         if (prefs.contains("pref_master_pin")) {
             prefs.edit().remove("pref_master_pin").apply()
+        }
+
+        viewModelScope.launch {
+            val defaultId = repository.ensureDefaultStack()
+            if (_activeStackId.value <= 0L) {
+                _activeStackId.value = defaultId
+            }
         }
 
         // Check for updates automatically on app launch if enabled
@@ -310,7 +339,8 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveCard(card: CardEntity) {
         viewModelScope.launch {
-            repository.saveCard(card)
+            val targetStack = if (card.stackId > 0L) card.stackId else _activeStackId.value
+            repository.saveCard(card.copy(stackId = targetStack))
             _pendingSharedImage.value = null
             _currentScreen.value = AppScreen.WALLET_HOME
         }
@@ -325,6 +355,57 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun reorderCards(reorderedList: List<CardEntity>) {
         viewModelScope.launch {
             repository.updateSlotIndices(reorderedList)
+        }
+    }
+
+    fun selectStack(stackId: Long) {
+        _activeStackId.value = stackId
+        prefs.edit().putLong("pref_active_stack_id", stackId).apply()
+    }
+
+    fun toggleStackRailSide() {
+        val next = if (_stackRailSide.value == StackRailSide.LEFT) StackRailSide.RIGHT else StackRailSide.LEFT
+        _stackRailSide.value = next
+        prefs.edit().putString("pref_stack_rail_side", next.name).apply()
+    }
+
+    fun createStack(name: String, iconKey: String, selectAfterCreate: Boolean = true, cardToMove: CardEntity? = null) {
+        viewModelScope.launch {
+            val newId = repository.createStack(name, iconKey)
+            if (cardToMove != null) {
+                repository.moveCardToStack(cardToMove, newId)
+            }
+            if (selectAfterCreate) {
+                selectStack(newId)
+            }
+            haptics.success()
+        }
+    }
+
+    fun renameStack(stack: StackEntity, newName: String, iconKey: String) {
+        viewModelScope.launch {
+            repository.renameStack(stack, newName, iconKey)
+            haptics.success()
+        }
+    }
+
+    fun deleteStack(stack: StackEntity) {
+        viewModelScope.launch {
+            val fallbackId = repository.deleteStackAndMoveCards(stack)
+            if (_activeStackId.value == stack.id) {
+                selectStack(fallbackId)
+            }
+            haptics.cardSelect()
+        }
+    }
+
+    fun moveCardToStack(card: CardEntity, targetStackId: Long, switchToTargetStack: Boolean = false) {
+        viewModelScope.launch {
+            repository.moveCardToStack(card, targetStackId)
+            if (switchToTargetStack) {
+                selectStack(targetStackId)
+            }
+            haptics.success()
         }
     }
 

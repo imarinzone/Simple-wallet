@@ -75,11 +75,14 @@ import com.example.data.CardArtOnlineService
 import com.example.data.CardBinLookupEngine
 import com.example.data.CardEntity
 import com.example.data.PaymentNetwork
+import com.example.data.StackEntity
+import com.example.data.StackPurpose
 import com.example.nfc.NfcCardReaderManager
 import com.example.nfc.NfcReadResult
 import com.example.security.HapticsHelper
 import com.example.ui.components.BinDetectionBanner
 import com.example.ui.components.CreditCardItem
+import com.example.ui.components.stackPurposeIcon
 
 class NfcExpiryDateVisualTransformation : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
@@ -115,6 +118,8 @@ fun NfcScanScreen(
     onNavigateToCameraScan: () -> Unit = {},
     isOnlineCardArtEnabled: Boolean = false,
     onEnableOnlineCardArt: () -> Unit = {},
+    stacks: List<StackEntity> = emptyList(),
+    initialStackId: Long = 1L,
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
 ) {
@@ -124,6 +129,7 @@ fun NfcScanScreen(
 
     var readResult by remember { mutableStateOf<NfcReadResult?>(null) }
     var detectedCard by remember { mutableStateOf<CardEntity?>(null) }
+    var selectedStackId by remember(initialStackId) { mutableStateOf(initialStackId) }
 
     // Verification fields editable by user
     var cardTitle by remember { mutableStateOf("") }
@@ -575,6 +581,56 @@ fun NfcScanScreen(
                                 singleLine = true
                             )
 
+                            if (stacks.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Save to Stack",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    stacks.forEachIndexed { index, stack ->
+                                        val isSelected = selectedStackId == stack.id
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                haptics?.cardSelect()
+                                                selectedStackId = stack.id
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = stackPurposeIcon(StackPurpose.fromKey(stack.iconKey)),
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "${index + 1} • ${stack.name}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("nfc_stack_chip_${index + 1}"),
+                                            shape = MaterialTheme.shapes.medium,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
                             Spacer(modifier = Modifier.height(20.dp))
 
                             Button(
@@ -591,7 +647,8 @@ fun NfcScanScreen(
                                         cvv = cvv,
                                         bankOrIssuer = bankOrIssuer.ifBlank { cardType },
                                         cardType = cardType,
-                                        cardArtUrl = cardArtUrl
+                                        cardArtUrl = cardArtUrl,
+                                        stackId = selectedStackId
                                     )
                                     haptics?.success()
                                     onCardSaved(finalCard)

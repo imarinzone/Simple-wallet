@@ -23,7 +23,8 @@ data class CardEntity(
     val cardArtUrl: String = "", // Online artwork image URL for authentic card face
     val createdAt: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,
-    val slotIndex: Int = 0
+    val slotIndex: Int = 0,
+    val stackId: Long = 1L
 ) {
     val isPaymentCard: Boolean
         get() = cardType.uppercase() in listOf(

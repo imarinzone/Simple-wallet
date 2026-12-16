@@ -113,11 +113,14 @@ import com.example.data.CardBinLookupEngine
 import com.example.data.CardEntity
 import com.example.data.PaymentNetwork
 import com.example.data.SharedImageHelper
+import com.example.data.StackEntity
+import com.example.data.StackPurpose
 import com.example.security.HapticsHelper
 import com.example.ui.SharedCardImage
 import com.example.ui.components.BinDetectionBanner
 import com.example.ui.components.CameraXCardScannerView
 import com.example.ui.components.CreditCardItem
+import com.example.ui.components.stackPurposeIcon
 import com.example.ui.theme.BitmapPaletteExtractor
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -207,6 +210,8 @@ fun ScanCardScreen(
     onClearSharedImage: (Long) -> Unit = {},
     isOnlineCardArtEnabled: Boolean = false,
     onEnableOnlineCardArt: () -> Unit = {},
+    stacks: List<StackEntity> = emptyList(),
+    initialStackId: Long = 1L,
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
 ) {
@@ -232,6 +237,7 @@ fun ScanCardScreen(
     var selectedHex by remember { mutableStateOf("#1E293B") }
     var secondaryHex by remember { mutableStateOf("#0F172A") }
     var cardArtUrl by remember { mutableStateOf("") }
+    var selectedStackId by remember(initialStackId) { mutableStateOf(initialStackId) }
 
     // Online Card Art Gallery & Search State
     var showArtPickerSection by remember { mutableStateOf(false) }
@@ -411,6 +417,7 @@ fun ScanCardScreen(
                 capturedBitmap != null -> "CAMERA_OCR"
                 else -> "MANUAL"
             },
+            stackId = selectedStackId,
             createdAt = System.currentTimeMillis()
         )
         haptics?.success()
@@ -875,6 +882,58 @@ fun ScanCardScreen(
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primary,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (stacks.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Save to Stack",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        stacks.forEachIndexed { index, stack ->
+                            val isSelected = selectedStackId == stack.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptics?.cardSelect()
+                                    selectedStackId = stack.id
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = stackPurposeIcon(StackPurpose.fromKey(stack.iconKey)),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "${index + 1} • ${stack.name}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("scan_stack_chip_${index + 1}"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

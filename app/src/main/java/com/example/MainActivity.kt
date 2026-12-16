@@ -258,6 +258,9 @@ fun MainAppContent(
     onRequestBiometricAuth: () -> Unit = {}
 ) {
     val cards by viewModel.cards.collectAsState()
+    val stacks by viewModel.stacks.collectAsState()
+    val activeStackId by viewModel.activeStackId.collectAsState()
+    val stackRailSide by viewModel.stackRailSide.collectAsState()
     val currentScreen by viewModel.currentScreen.collectAsState()
     val isLocked by viewModel.isLocked.collectAsState()
     val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
@@ -305,6 +308,26 @@ fun MainAppContent(
                 AppScreen.WALLET_HOME -> {
                     WalletHomeScreen(
                         cards = cards,
+                        stacks = stacks,
+                        activeStackId = activeStackId,
+                        stackRailSide = stackRailSide,
+                        onSelectStack = { viewModel.selectStack(it) },
+                        onCreateStack = { name, iconKey, cardToMove ->
+                            viewModel.createStack(
+                                name = name,
+                                iconKey = iconKey,
+                                selectAfterCreate = cardToMove == null,
+                                cardToMove = cardToMove
+                            )
+                        },
+                        onRenameStack = { stack, name, iconKey ->
+                            viewModel.renameStack(stack, name, iconKey)
+                        },
+                        onDeleteStack = { viewModel.deleteStack(it) },
+                        onMoveCardToStack = { card, targetStackId ->
+                            viewModel.moveCardToStack(card, targetStackId)
+                        },
+                        onToggleStackRailSide = { viewModel.toggleStackRailSide() },
                         onAddNewCard = {
                             haptics?.cardSelect()
                             startInManualMode = false
@@ -360,6 +383,8 @@ fun MainAppContent(
                         onClearSharedImage = { viewModel.clearPendingSharedImage(it) },
                         isOnlineCardArtEnabled = isOnlineCardArtEnabled,
                         onEnableOnlineCardArt = { viewModel.toggleOnlineCardArt(true) },
+                        stacks = stacks,
+                        initialStackId = activeStackId,
                         haptics = haptics
                     )
                 }
@@ -371,6 +396,8 @@ fun MainAppContent(
                         onNavigateToCameraScan = { viewModel.navigateTo(AppScreen.SCAN_CAMERA) },
                         isOnlineCardArtEnabled = isOnlineCardArtEnabled,
                         onEnableOnlineCardArt = { viewModel.toggleOnlineCardArt(true) },
+                        stacks = stacks,
+                        initialStackId = activeStackId,
                         haptics = haptics
                     )
                 }
@@ -378,6 +405,7 @@ fun MainAppContent(
                 AppScreen.SYNC_BACKUP -> {
                     SyncBackupScreen(
                         cards = cards,
+                        stacks = stacks,
                         repository = viewModel.repository,
                         onNavigateBack = { viewModel.navigateTo(AppScreen.WALLET_HOME) },
                         haptics = haptics
@@ -419,7 +447,7 @@ fun MainAppContent(
                     card = scannedPhysicalCard!!,
                     onDismiss = { viewModel.dismissPhysicalNfcCardPrompt() },
                     onSaveToWallet = {
-                        viewModel.saveCard(it)
+                        viewModel.saveCard(it.copy(stackId = activeStackId))
                         viewModel.dismissPhysicalNfcCardPrompt()
                     },
                     onScanWithCamera = {
@@ -438,6 +466,7 @@ fun MainAppContent(
                     onDismiss = { viewModel.closeCardEdit() },
                     onSaveCard = { viewModel.updateCard(it) },
                     onEnableOnlineCardArt = { viewModel.toggleOnlineCardArt(true) },
+                    stacks = stacks,
                     haptics = haptics
                 )
             }
