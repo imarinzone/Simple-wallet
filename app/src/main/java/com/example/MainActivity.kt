@@ -260,7 +260,6 @@ fun MainAppContent(
     val cards by viewModel.cards.collectAsState()
     val stacks by viewModel.stacks.collectAsState()
     val activeStackId by viewModel.activeStackId.collectAsState()
-    val stackRailSide by viewModel.stackRailSide.collectAsState()
     val currentScreen by viewModel.currentScreen.collectAsState()
     val isLocked by viewModel.isLocked.collectAsState()
     val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
@@ -310,13 +309,12 @@ fun MainAppContent(
                         cards = cards,
                         stacks = stacks,
                         activeStackId = activeStackId,
-                        stackRailSide = stackRailSide,
                         onSelectStack = { viewModel.selectStack(it) },
                         onCreateStack = { name, iconKey, cardToMove ->
                             viewModel.createStack(
                                 name = name,
                                 iconKey = iconKey,
-                                selectAfterCreate = cardToMove == null,
+                                selectAfterCreate = true,
                                 cardToMove = cardToMove
                             )
                         },
@@ -327,7 +325,6 @@ fun MainAppContent(
                         onMoveCardToStack = { card, targetStackId ->
                             viewModel.moveCardToStack(card, targetStackId)
                         },
-                        onToggleStackRailSide = { viewModel.toggleStackRailSide() },
                         onAddNewCard = {
                             haptics?.cardSelect()
                             startInManualMode = false

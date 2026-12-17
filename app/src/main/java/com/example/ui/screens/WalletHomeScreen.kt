@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +48,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,9 +59,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Contactless
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -98,7 +99,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -109,8 +109,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -118,19 +116,20 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -145,12 +144,11 @@ import androidx.compose.ui.zIndex
 import com.example.data.CardEntity
 import com.example.data.StackEntity
 import com.example.data.StackPurpose
-import com.example.data.StackRailSide
 import com.example.security.HapticsHelper
 import com.example.ui.components.CreateOrEditStackDialog
 import com.example.ui.components.CreditCardItem
 import com.example.ui.components.MoveCardToStackDialog
-import com.example.ui.components.WalletStackRail
+import com.example.ui.components.NewStackPlusPage
 import com.example.ui.components.stackPurposeIcon
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
@@ -207,13 +205,11 @@ fun WalletHomeScreen(
     cards: List<CardEntity>,
     stacks: List<StackEntity> = listOf(StackEntity(id = 1L, name = "Personal")),
     activeStackId: Long = 1L,
-    stackRailSide: StackRailSide = StackRailSide.LEFT,
     onSelectStack: (Long) -> Unit = {},
     onCreateStack: (String, String, CardEntity?) -> Unit = { _, _, _ -> },
     onRenameStack: (StackEntity, String, String) -> Unit = { _, _, _ -> },
     onDeleteStack: (StackEntity) -> Unit = {},
     onMoveCardToStack: (CardEntity, Long) -> Unit = { _, _ -> },
-    onToggleStackRailSide: () -> Unit = {},
     onAddNewCard: () -> Unit,
     onChooseCameraScan: () -> Unit = onAddNewCard,
     onChooseNfcScan: () -> Unit = onAddNewCard,
@@ -229,6 +225,7 @@ fun WalletHomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     var showMenu by remember { mutableStateOf(false) }
@@ -241,202 +238,79 @@ fun WalletHomeScreen(
     var stackToManage by remember { mutableStateOf<StackEntity?>(null) }
     var cardToMoveToStack by remember { mutableStateOf<CardEntity?>(null) }
     var pendingCardForNewStack by remember { mutableStateOf<CardEntity?>(null) }
-    val stackDropBounds = remember { mutableStateMapOf<Long, Rect>() }
-    var hoveredDropStackId by remember { mutableStateOf<Long?>(null) }
 
     val resolvedStacks = remember(stacks) {
         stacks.ifEmpty { listOf(StackEntity(id = 1L, name = "Personal")) }
     }
-    val activeStackIndex = remember(resolvedStacks, activeStackId) {
-        val idx = resolvedStacks.indexOfFirst { it.id == activeStackId }
-        if (idx >= 0) idx else 0
+    val totalPages = resolvedStacks.size + 1
+    val initialPage = remember(resolvedStacks) {
+        resolvedStacks.indexOfFirst { it.id == activeStackId }.coerceAtLeast(0)
     }
-    val activeStack = resolvedStacks[activeStackIndex]
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { totalPages }
+    )
+
     val stackIdsSet = remember(resolvedStacks) { resolvedStacks.map { it.id }.toSet() }
     val fallbackStackId = resolvedStacks.first().id
 
-    val cardsInActiveStack = remember(cards, activeStack.id, stackIdsSet, fallbackStackId) {
-        cards.filter { card ->
-            val mappedId = if (card.stackId in stackIdsSet) card.stackId else fallbackStackId
-            mappedId == activeStack.id
+    val cardsByStack = remember(cards, stackIdsSet, fallbackStackId) {
+        cards.groupBy { card ->
+            if (card.stackId in stackIdsSet) card.stackId else fallbackStackId
         }
     }
-    val cardCountsByStack = remember(cards, stackIdsSet, fallbackStackId) {
-        val counts = mutableMapOf<Long, Int>()
-        cards.forEach { card ->
-            val mappedId = if (card.stackId in stackIdsSet) card.stackId else fallbackStackId
-            counts[mappedId] = (counts[mappedId] ?: 0) + 1
+    val cardCountsByStack = remember(cardsByStack) {
+        cardsByStack.mapValues { it.value.size }
+    }
+
+    val currentPage = pagerState.currentPage.coerceIn(0, totalPages - 1)
+    val isOnNewStackPage = currentPage >= resolvedStacks.size
+    val displayedStack = if (!isOnNewStackPage) resolvedStacks[currentPage] else null
+    val cardsInDisplayedStack = if (displayedStack != null) {
+        cardsByStack[displayedStack.id].orEmpty()
+    } else {
+        emptyList()
+    }
+
+    // Programmatic stack switches (e.g., creating or deleting a stack) scroll pager to match
+    LaunchedEffect(activeStackId, resolvedStacks) {
+        val targetIdx = resolvedStacks.indexOfFirst { it.id == activeStackId }
+        if (targetIdx >= 0 && pagerState.currentPage != targetIdx && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(targetIdx)
         }
-        counts
     }
 
-    LaunchedEffect(resolvedStacks) {
-        val validIds = resolvedStacks.map { it.id }.toSet()
-        stackDropBounds.keys.retainAll(validIds)
+    // Manual horizontal swipe notifies ViewModel when settled onto a stack page
+    LaunchedEffect(pagerState.settledPage, resolvedStacks) {
+        val settled = pagerState.settledPage
+        if (settled in resolvedStacks.indices) {
+            val settledStackId = resolvedStacks[settled].id
+            if (settledStackId != activeStackId) {
+                haptics?.cardSelect()
+                onSelectStack(settledStackId)
+            }
+        } else if (settled == resolvedStacks.size) {
+            haptics?.cardSelect()
+        }
     }
 
-    // Clear selection when switching stacks or when the selected card is removed/moved out
-    LaunchedEffect(activeStack.id) {
+    // Clear card selection when switching pages or when selected card is moved/deleted
+    LaunchedEffect(pagerState.currentPage) {
         selectedCardId = null
     }
-    LaunchedEffect(cardsInActiveStack, selectedCardId) {
-        if (selectedCardId != null && cardsInActiveStack.none { it.id == selectedCardId }) {
+    LaunchedEffect(cardsInDisplayedStack, selectedCardId) {
+        if (selectedCardId != null && cardsInDisplayedStack.none { it.id == selectedCardId }) {
             selectedCardId = null
         }
     }
 
-    val isCardSelected = selectedCardId != null && cardsInActiveStack.any { it.id == selectedCardId }
+    val isCardSelected = selectedCardId != null && cardsInDisplayedStack.any { it.id == selectedCardId }
 
     val maxAddDragOffset = 260f
     val addCardDragOffset = remember { Animatable(0f) }
     var lastAddCardHapticMilestone by remember { mutableFloatStateOf(0f) }
-
-    val mainScrollState = rememberScrollState()
-    val density = LocalDensity.current
-    var bottomOverscrollUpPx by remember { mutableFloatStateOf(0f) }
-    var hasTriggeredOverscrollHaptic by remember { mutableStateOf(false) }
-    val showAllSlideThresholdPx = with(density) { 88.dp.toPx() }
-    val showAllImmediateThresholdPx = with(density) { 132.dp.toPx() }
-
-    var scrollBeforeSelection by remember { mutableIntStateOf(0) }
-    var wasCardSelected by remember { mutableStateOf(false) }
-    var scrollViewportHeightPx by remember { mutableIntStateOf(0) }
-    var detailsCardHeightPx by remember { mutableIntStateOf(0) }
-
-    // Smoothly auto-scroll down to reveal card details on select, and scroll back when out of focus
-    LaunchedEffect(selectedCardId) {
-        val activeSelectedId = selectedCardId
-        val selectedIdx = if (activeSelectedId != null) {
-            cardsInActiveStack.indexOfFirst { it.id == activeSelectedId }
-        } else {
-            -1
-        }
-
-        if (selectedIdx >= 0) {
-            if (!wasCardSelected) {
-                scrollBeforeSelection = mainScrollState.value
-                wasCardSelected = true
-            }
-            addCardDragOffset.snapTo(0f)
-
-            // Wait briefly for card details panel to start expanding
-            delay(150)
-            val estimatedDetailsAndFooterPx = if (detailsCardHeightPx > 0) {
-                detailsCardHeightPx + with(density) { 128.dp.toPx() }.roundToInt()
-            } else {
-                with(density) { 500.dp.toPx() }.roundToInt()
-            }
-            val finalStackAndSpacersPx = with(density) {
-                (8.dp + 210.dp + (selectedIdx * 72).dp + 20.dp).toPx()
-            }.roundToInt()
-            val estimatedFinalMaxScroll = if (scrollViewportHeightPx > 0) {
-                (finalStackAndSpacersPx + estimatedDetailsAndFooterPx - scrollViewportHeightPx).coerceAtLeast(0)
-            } else {
-                mainScrollState.maxValue
-            }
-            val firstTarget = min(mainScrollState.maxValue, estimatedFinalMaxScroll)
-            if (!mainScrollState.isScrollInProgress && firstTarget != mainScrollState.value) {
-                mainScrollState.animateScrollTo(
-                    value = firstTarget,
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                )
-            }
-
-            // Once expansion and stack animations finish settling, align smoothly to the full details view
-            delay(220)
-            val settledTarget = mainScrollState.maxValue
-            if (!mainScrollState.isScrollInProgress && abs(settledTarget - mainScrollState.value) > 4) {
-                mainScrollState.animateScrollTo(
-                    value = settledTarget,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                )
-            }
-        } else if (wasCardSelected) {
-            wasCardSelected = false
-            bottomOverscrollUpPx = 0f
-            hasTriggeredOverscrollHaptic = false
-
-            val immediateRestore = scrollBeforeSelection.coerceIn(0, mainScrollState.maxValue)
-            if (mainScrollState.value != immediateRestore) {
-                mainScrollState.animateScrollTo(
-                    value = immediateRestore,
-                    animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
-                )
-            }
-            if (scrollBeforeSelection > immediateRestore) {
-                delay(240)
-                val finalRestore = scrollBeforeSelection.coerceIn(0, mainScrollState.maxValue)
-                if (!mainScrollState.isScrollInProgress && mainScrollState.value != finalRestore) {
-                    mainScrollState.animateScrollTo(
-                        value = finalRestore,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                    )
-                }
-            }
-        }
-    }
-
-    val slideUpToShowAllConnection = remember(isCardSelected, showAllSlideThresholdPx, showAllImmediateThresholdPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // If user pulls back down after overscrolling at bottom, release the overscroll indicator first
-                if (isCardSelected && bottomOverscrollUpPx > 0f && available.y > 0f) {
-                    val consumedY = min(bottomOverscrollUpPx, available.y)
-                    bottomOverscrollUpPx = (bottomOverscrollUpPx - consumedY).coerceAtLeast(0f)
-                    if (bottomOverscrollUpPx < showAllSlideThresholdPx) {
-                        hasTriggeredOverscrollHaptic = false
-                    }
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (!isCardSelected || source != NestedScrollSource.UserInput) return Offset.Zero
-
-                // available.y < 0f means user is sliding UP past the bottom of the card details
-                if (available.y < 0f && !mainScrollState.canScrollForward) {
-                    bottomOverscrollUpPx = (bottomOverscrollUpPx - available.y)
-                        .coerceIn(0f, showAllImmediateThresholdPx * 1.25f)
-
-                    if (bottomOverscrollUpPx >= showAllSlideThresholdPx && !hasTriggeredOverscrollHaptic) {
-                        hasTriggeredOverscrollHaptic = true
-                        haptics?.cardDragTick()
-                    }
-
-                    if (bottomOverscrollUpPx >= showAllImmediateThresholdPx) {
-                        bottomOverscrollUpPx = 0f
-                        hasTriggeredOverscrollHaptic = false
-                        haptics?.stackCollapse()
-                        selectedCardId = null
-                    }
-                    return Offset(0f, available.y)
-                } else if (consumed.y > 0f) {
-                    bottomOverscrollUpPx = 0f
-                    hasTriggeredOverscrollHaptic = false
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (isCardSelected && bottomOverscrollUpPx >= showAllSlideThresholdPx) {
-                    bottomOverscrollUpPx = 0f
-                    hasTriggeredOverscrollHaptic = false
-                    haptics?.stackCollapse()
-                    selectedCardId = null
-                    return available
-                }
-                bottomOverscrollUpPx = 0f
-                hasTriggeredOverscrollHaptic = false
-                return Velocity.Zero
-            }
-        }
-    }
-
+    val bottomLongPressProgress = remember { Animatable(0f) }
+    val bottomLongPressBloom = remember { Animatable(0f) }
     val isAddMenuOpen = addCardDragOffset.value > 20f
 
     // Hardware back navigation handler: collapses merged Add Card plus sign or deselects card
@@ -455,8 +329,8 @@ fun WalletHomeScreen(
         }
     }
 
-    // Show the half-visible plus sign on home screen ONLY when no card is selected or being reordered
-    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null && !isReorderingCard
+    // Show the bottom '+' badge ONLY on stack pages when no card is selected or being reordered
+    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null && !isReorderingCard && !isOnNewStackPage
 
     Box(
         modifier = modifier
@@ -468,31 +342,56 @@ fun WalletHomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // ================= 1. MATERIAL 3 TOP APP BAR =================
+            // ================= 1. TOP APP BAR (STACK NAME ON TOP) =================
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "One Wallet",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        if (cards.isNotEmpty()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "${cards.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                    if (displayedStack != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable {
+                                    haptics?.cardSelect()
+                                    stackToManage = displayedStack
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("active_stack_title_button")
+                        ) {
+                            Text(
+                                text = displayedStack.name,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (cardsInDisplayedStack.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = "${cardsInDisplayedStack.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
+                    } else {
+                        Text(
+                            text = "New Stack",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .testTag("new_stack_page_title")
+                        )
                     }
                 },
                 actions = {
@@ -594,258 +493,111 @@ fun WalletHomeScreen(
                 )
             )
 
-            // ================= 2. LEFT/RIGHT STACK RAIL + MAIN SCROLLABLE STACK CONTENT =================
+            // Subtle in-theme stack page indicator strip
             Row(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (stackRailSide == StackRailSide.LEFT) {
-                    WalletStackRail(
-                        stacks = resolvedStacks,
-                        activeStackId = activeStack.id,
-                        cardCountsByStack = cardCountsByStack,
-                        railSide = stackRailSide,
-                        isCardDragging = isReorderingCard,
-                        hoveredDropStackId = hoveredDropStackId,
-                        onSelectStack = onSelectStack,
-                        onManageStack = { stackToManage = it },
-                        onAddStack = {
-                            pendingCardForNewStack = null
-                            showCreateStackDialog = true
-                        },
-                        onToggleRailSide = onToggleStackRailSide,
-                        onStackBoundsChanged = { id, rect -> stackDropBounds[id] = rect },
-                        haptics = haptics
+                resolvedStacks.forEachIndexed { idx, _ ->
+                    val isSelected = idx == currentPage
+                    val pillWidth by animateDpAsState(
+                        targetValue = if (isSelected) 18.dp else 6.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "stackDot_$idx"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .height(5.dp)
+                            .width(pillWidth)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            )
                     )
                 }
 
-                Column(
+                // End indicator for swipe-to-add stack '+' page
+                val isAddSelected = isOnNewStackPage
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = if (isAddSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    // Active Stack Header Pill
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = if (stackRailSide == StackRailSide.LEFT) 8.dp else 14.dp,
-                                end = if (stackRailSide == StackRailSide.RIGHT) 8.dp else 14.dp,
-                                top = 2.dp,
-                                bottom = 6.dp
-                            ),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = {
-                                haptics?.cardSelect()
-                                stackToManage = activeStack
-                            },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .testTag("active_stack_header_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = stackPurposeIcon(StackPurpose.fromKey(activeStack.iconKey)),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "#${activeStackIndex + 1} • ${activeStack.name}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = "${cardsInActiveStack.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                        .padding(start = 3.dp)
+                        .size(if (isAddSelected) 13.dp else 11.dp)
+                )
+            }
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .onSizeChanged { size ->
-                                if (size.height > 0) {
-                                    scrollViewportHeightPx = size.height
-                                }
+            // ================= 2. HORIZONTAL SWIPEABLE STACKS =================
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isCardSelected && !isReorderingCard && !isAddMenuOpen,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("stacks_horizontal_pager")
+            ) { page ->
+                if (page < resolvedStacks.size) {
+                    val pageStack = resolvedStacks[page]
+                    val cardsForPage = cardsByStack[pageStack.id].orEmpty()
+                    WalletStackDeckPage(
+                        stack = pageStack,
+                        cards = cardsForPage,
+                        hasAnyCardsInWallet = cards.isNotEmpty(),
+                        isCurrentPage = page == currentPage,
+                        selectedCardId = if (page == currentPage) selectedCardId else null,
+                        isReorderingCard = isReorderingCard,
+                        onSelectCard = { id ->
+                            selectedCardId = id
+                            if (id != null) {
+                                coroutineScope.launch { addCardDragOffset.snapTo(0f) }
                             }
-                            .nestedScroll(slideUpToShowAllConnection)
-                            .verticalScroll(mainScrollState, enabled = !isReorderingCard)
-                    ) {
-                        if (cardsInActiveStack.isEmpty()) {
-                            // Material 3 Expressive Empty Stack State
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 32.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Card(
-                                    shape = MaterialTheme.shapes.extraLarge,
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                    ),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 20.dp, vertical = 32.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Surface(
-                                            modifier = Modifier.size(76.dp),
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = stackPurposeIcon(StackPurpose.fromKey(activeStack.iconKey)),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(36.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Text(
-                                            text = "No Cards in #${activeStackIndex + 1} • ${activeStack.name}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = if (cards.isNotEmpty()) {
-                                                "Tap + below to add a card here, or hold & drag a card from another stack onto #${activeStackIndex + 1}."
-                                            } else {
-                                                "Drag up from the + sign at the bottom or tap below to scan a card with Camera OCR, NFC, or manual entry."
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                        FilledTonalButton(
-                                            onClick = {
-                                                haptics?.cardDraw()
-                                                coroutineScope.launch {
-                                                    addCardDragOffset.animateTo(
-                                                        maxAddDragOffset,
-                                                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.height(48.dp),
-                                            shape = MaterialTheme.shapes.large
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "Add Card to Stack",
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                        }
-                                    }
-                                }
+                        },
+                        onEditCard = onEditCard,
+                        onDeleteCard = { card -> cardToDelete = card },
+                        onRequestMoveDialog = { card -> cardToMoveToStack = card },
+                        onReorderCards = onReorderCards,
+                        onReorderingChanged = { active, pos ->
+                            isReorderingCard = active
+                            reorderingPosition = pos
+                        },
+                        onOpenAddCardMenu = {
+                            haptics?.cardDraw()
+                            coroutineScope.launch {
+                                addCardDragOffset.animateTo(
+                                    maxAddDragOffset,
+                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                )
                             }
-                        } else {
-                            // ================= DEDICATED STACK VIEW =================
-                            VerticalStackedCardsView(
-                                cards = cardsInActiveStack,
-                                activeStackId = activeStack.id,
-                                stacks = resolvedStacks,
-                                railSide = stackRailSide,
-                                stackDropBounds = stackDropBounds,
-                                hoveredDropStackId = hoveredDropStackId,
-                                selectedCardId = selectedCardId,
-                                onSelectCard = { id -> selectedCardId = id },
-                                onEditCard = onEditCard,
-                                onDeleteCard = { card -> cardToDelete = card },
-                                onRequestMoveDialog = { card -> cardToMoveToStack = card },
-                                onMoveCardToStack = onMoveCardToStack,
-                                onHoveredDropStackChanged = { hoveredDropStackId = it },
-                                onReorderCards = onReorderCards,
-                                onDetailsHeightChanged = { heightPx ->
-                                    if (heightPx > 0) {
-                                        detailsCardHeightPx = heightPx
-                                    }
-                                },
-                                onReorderingChanged = { active, pos ->
-                                    isReorderingCard = active
-                                    reorderingPosition = pos
-                                },
-                                scrollState = mainScrollState,
-                                viewportHeightPx = scrollViewportHeightPx,
-                                slideUpProgress = (bottomOverscrollUpPx / showAllSlideThresholdPx).coerceIn(0f, 1f),
-                                haptics = haptics
-                            )
-                        }
-                    }
-                }
-
-                if (stackRailSide == StackRailSide.RIGHT) {
-                    WalletStackRail(
-                        stacks = resolvedStacks,
-                        activeStackId = activeStack.id,
-                        cardCountsByStack = cardCountsByStack,
-                        railSide = stackRailSide,
-                        isCardDragging = isReorderingCard,
-                        hoveredDropStackId = hoveredDropStackId,
-                        onSelectStack = onSelectStack,
-                        onManageStack = { stackToManage = it },
-                        onAddStack = {
+                        },
+                        haptics = haptics
+                    )
+                } else {
+                    NewStackPlusPage(
+                        nextStackNumber = resolvedStacks.size + 1,
+                        onCreateStackTriggered = {
                             pendingCardForNewStack = null
                             showCreateStackDialog = true
                         },
-                        onToggleRailSide = onToggleStackRailSide,
-                        onStackBoundsChanged = { id, rect -> stackDropBounds[id] = rect },
                         haptics = haptics
                     )
                 }
             }
         }
 
-        // Subtle floating reorder / drop-to-stack indicator pill while holding & moving a card
-        val hoveredTargetIndex = hoveredDropStackId?.let { targetId ->
-            resolvedStacks.indexOfFirst { it.id == targetId }
-        } ?: -1
-        val hoveredTargetStack = if (hoveredTargetIndex >= 0) resolvedStacks[hoveredTargetIndex] else null
-
+        // Subtle floating reorder indicator pill while holding & moving a card
         AnimatedVisibility(
-            visible = isReorderingCard && (hoveredTargetStack != null || reorderingPosition != null),
+            visible = isReorderingCard && reorderingPosition != null,
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
             modifier = Modifier
@@ -855,34 +607,7 @@ fun WalletHomeScreen(
                 .zIndex(2000f)
         ) {
             val pos = reorderingPosition
-            if (hoveredTargetStack != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.testTag("card_drop_target_stack_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SwapHoriz,
-                            contentDescription = "Move to stack",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Drop to move to #${hoveredTargetIndex + 1} • ${hoveredTargetStack.name}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                }
-            } else if (pos != null) {
+            if (pos != null) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -912,14 +637,17 @@ fun WalletHomeScreen(
             }
         }
 
-        // ================= 3. HALF-SCREEN EXPANDING PLUS SIGN WITH MERGED ADD CARD SCREEN =================
+        // ================= 3. BOTTOM SCALLOPED '+' BADGE (PULL UP = ADD CARD, LONG PRESS = NEW STACK) =================
         AnimatedVisibility(
             visible = isPlusSignOn,
             enter = fadeIn(tween(220)),
             exit = fadeOut(tween(160))
         ) {
             val pullFraction = (addCardDragOffset.value / maxAddDragOffset).coerceIn(0f, 1f)
+            val holdProgress = bottomLongPressProgress.value
+            val bloomProgress = bottomLongPressBloom.value
             val primaryColor = MaterialTheme.colorScheme.primary
+            val primaryContainer = MaterialTheme.colorScheme.primaryContainer
             val sheetSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
 
             val infiniteTransition = rememberInfiniteTransition(label = "GoogleClockBorderTransition")
@@ -933,7 +661,7 @@ fun WalletHomeScreen(
                 label = "idleClockRotation"
             )
 
-            val currentRotation = idleClockRotation + (addCardDragOffset.value * 0.6f)
+            val currentRotation = idleClockRotation + (addCardDragOffset.value * 0.6f) + (holdProgress * 52f) + (bloomProgress * 38f)
 
             // Fading animations: '+' cross fades out as the Add Card text & options fade in inside the half-screen plus sign
             val plusCrossAlpha = (1f - (pullFraction / 0.45f)).coerceIn(0f, 1f)
@@ -979,7 +707,8 @@ fun WalletHomeScreen(
                 // Canvas drawing the scalloped plus sign: scaled by screen size at bottom center, expanding up to half screen
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
-                    val currentRadius = minRadiusPx + (maxRadiusPx - minRadiusPx) * pullFraction
+                    val baseExpandedRadius = minRadiusPx + (maxRadiusPx - minRadiusPx) * pullFraction
+                    val currentRadius = baseExpandedRadius * (1f + (holdProgress * 0.16f) + (bloomProgress * 0.10f))
 
                     // At pullFraction = 0f, the full scalloped circle sits cleanly at bottom center above the nav bar
                     // At pullFraction = 1f, the top edge of the scalloped plus sign lands right at half screen (0.45 * height)
@@ -987,6 +716,27 @@ fun WalletHomeScreen(
                     val targetCy = (size.height * 0.45f) + (maxRadiusPx * 0.92f)
                     val cy = startCy + (targetCy - startCy) * pullFraction
 
+                    // Long-press outer scalloped bloom halo
+                    if (holdProgress > 0.02f || bloomProgress > 0.01f) {
+                        val rippleRadius = minRadiusPx * (1.02f + holdProgress * 0.42f + bloomProgress * 0.55f)
+                        val rippleAlpha = ((1f - bloomProgress) * (0.18f + holdProgress * 0.42f)).coerceIn(0f, 0.7f)
+                        rotate(currentRotation * 0.75f, pivot = Offset(cx, cy)) {
+                            val haloPath = createCenteredGoogleClockPath(
+                                cx = cx,
+                                cy = cy,
+                                baseR = rippleRadius,
+                                lobes = 8,
+                                lobeDepthRatio = 0.14f
+                            )
+                            drawPath(
+                                path = haloPath,
+                                color = primaryColor.copy(alpha = rippleAlpha),
+                                style = Stroke(width = (2.dp.toPx() + holdProgress * 1.5.dp.toPx()))
+                            )
+                        }
+                    }
+
+                    val badgeFill = lerp(sheetSurfaceColor, primaryContainer, holdProgress)
                     rotate(currentRotation, pivot = Offset(cx, cy)) {
                         val clockPath = createCenteredGoogleClockPath(
                             cx = cx,
@@ -998,46 +748,54 @@ fun WalletHomeScreen(
 
                         drawPath(
                             path = clockPath,
-                            color = sheetSurfaceColor.copy(alpha = (0.92f + pullFraction * 0.07f).coerceIn(0f, 0.99f)),
+                            color = badgeFill.copy(alpha = (0.92f + pullFraction * 0.07f).coerceIn(0f, 0.99f)),
                             style = Fill
                         )
 
                         drawPath(
                             path = clockPath,
                             color = primaryColor.copy(alpha = 0.90f),
-                            style = Stroke(width = (2.4f + pullFraction * 1.4f).dp.toPx())
+                            style = Stroke(width = (2.4f + pullFraction * 1.4f + holdProgress * 1.2f).dp.toPx())
                         )
                     }
 
                     // '+' cross drawn at the exact geometric center (cx, cy) of the scalloped circle
                     if (plusCrossAlpha > 0.01f) {
-                        val plusHalfArm = (minRadiusPx * 0.30f) + ((minRadiusPx * 0.42f) * pullFraction)
-                        val plusStrokeWidth = (minRadiusPx * 0.072f).coerceIn(3.dp.toPx(), 6.5.dp.toPx()) + (4.dp.toPx() * pullFraction)
+                        val plusHalfArm = (minRadiusPx * (0.30f + holdProgress * 0.06f)) + ((minRadiusPx * 0.42f) * pullFraction)
+                        val plusStrokeWidth = (minRadiusPx * 0.072f).coerceIn(3.dp.toPx(), 6.5.dp.toPx()) +
+                            (4.dp.toPx() * pullFraction) + (1.5.dp.toPx() * holdProgress)
 
-                        drawLine(
-                            color = primaryColor.copy(alpha = plusCrossAlpha),
-                            start = Offset(cx - plusHalfArm, cy),
-                            end = Offset(cx + plusHalfArm, cy),
-                            strokeWidth = plusStrokeWidth,
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = primaryColor.copy(alpha = plusCrossAlpha),
-                            start = Offset(cx, cy - plusHalfArm),
-                            end = Offset(cx, cy + plusHalfArm),
-                            strokeWidth = plusStrokeWidth,
-                            cap = StrokeCap.Round
-                        )
+                        rotate(holdProgress * 90f, pivot = Offset(cx, cy)) {
+                            drawLine(
+                                color = primaryColor.copy(alpha = plusCrossAlpha),
+                                start = Offset(cx - plusHalfArm, cy),
+                                end = Offset(cx + plusHalfArm, cy),
+                                strokeWidth = plusStrokeWidth,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = primaryColor.copy(alpha = plusCrossAlpha),
+                                start = Offset(cx, cy - plusHalfArm),
+                                end = Offset(cx, cy + plusHalfArm),
+                                strokeWidth = plusStrokeWidth,
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
                 }
 
-                // Bottom-up drag handle strictly scoped to the circular '+' badge bounds
+                // Bottom '+' handle:
+                // - Dragging bottom-up opens "Add Card to Wallet"
+                // - Long-pressing stationary shows the scalloped bloom animation and creates a new stack
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = bottomMarginDp)
                         .size(handleSizeDp)
                         .testTag("add_card_plus_handle")
+                        .semantics {
+                            contentDescription = "Drag up to add card, or press and hold to create a new stack"
+                        }
                         .pointerInput(minRadiusPx) {
                             val pullTouchSlop = viewConfiguration.touchSlop
                             val hitRadiusPx = minRadiusPx * 1.05f
@@ -1054,34 +812,86 @@ fun WalletHomeScreen(
                                 var totalDragY = 0f
                                 var totalDragX = 0f
                                 var isPullingUp = false
+                                var canceledHoldByMove = false
+                                var holdSucceeded = false
 
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        if (isPullingUp) change.consume()
-                                        break
+                                val holdJob = coroutineScope.launch {
+                                    delay(130L)
+                                    haptics?.cardSelect()
+                                    bottomLongPressBloom.snapTo(0f)
+                                    val halfTick = launch {
+                                        delay(210L)
+                                        haptics?.cardDragTick()
                                     }
+                                    bottomLongPressProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                                    )
+                                    halfTick.cancel()
+                                    holdSucceeded = true
+                                    haptics?.success()
+                                    bottomLongPressBloom.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                                    )
+                                    bottomLongPressProgress.snapTo(0f)
+                                    bottomLongPressBloom.snapTo(0f)
+                                    pendingCardForNewStack = null
+                                    showCreateStackDialog = true
+                                }
 
-                                    val delta = change.positionChange()
-                                    totalDragY += delta.y
-                                    totalDragX += delta.x
-
-                                    // Require dragging from bottom up while touching the '+' sign (never open from a stray tap or card scroll)
-                                    if (!isPullingUp && -totalDragY > pullTouchSlop && abs(totalDragY) > abs(totalDragX) * 1.25f) {
-                                        isPullingUp = true
-                                        selectedCardId = null
-                                    }
-
-                                    if (isPullingUp) {
-                                        change.consume()
-                                        val nextPull = (addCardDragOffset.value - delta.y * 1.15f).coerceIn(0f, maxAddDragOffset)
-                                        coroutineScope.launch {
-                                            addCardDragOffset.snapTo(nextPull)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            if (isPullingUp) change.consume()
+                                            break
                                         }
-                                        if (abs(nextPull - lastAddCardHapticMilestone) >= 18f) {
-                                            haptics?.cardDragTick()
-                                            lastAddCardHapticMilestone = nextPull
+
+                                        val delta = change.positionChange()
+                                        totalDragY += delta.y
+                                        totalDragX += delta.x
+
+                                        if (!canceledHoldByMove && hypot(totalDragX, totalDragY) > pullTouchSlop) {
+                                            canceledHoldByMove = true
+                                            holdJob.cancel()
+                                            coroutineScope.launch {
+                                                bottomLongPressProgress.snapTo(0f)
+                                                bottomLongPressBloom.snapTo(0f)
+                                            }
+                                        }
+
+                                        // Require dragging from bottom up while touching the '+' sign (never open from a stray tap or card scroll)
+                                        if (!isPullingUp && -totalDragY > pullTouchSlop && abs(totalDragY) > abs(totalDragX) * 1.25f) {
+                                            isPullingUp = true
+                                            selectedCardId = null
+                                        }
+
+                                        if (isPullingUp) {
+                                            change.consume()
+                                            val nextPull = (addCardDragOffset.value - delta.y * 1.15f).coerceIn(0f, maxAddDragOffset)
+                                            coroutineScope.launch {
+                                                addCardDragOffset.snapTo(nextPull)
+                                            }
+                                            if (abs(nextPull - lastAddCardHapticMilestone) >= 18f) {
+                                                haptics?.cardDragTick()
+                                                lastAddCardHapticMilestone = nextPull
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    if (!holdSucceeded) {
+                                        holdJob.cancel()
+                                        coroutineScope.launch {
+                                            bottomLongPressProgress.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = Spring.StiffnessMedium
+                                                )
+                                            )
+                                            bottomLongPressBloom.snapTo(0f)
                                         }
                                     }
                                 }
@@ -1405,6 +1215,284 @@ fun WalletHomeScreen(
 }
 
 /**
+ * Single stack page inside HorizontalPager with its own vertical scroll state,
+ * calm in-theme empty state, and vertical overlapping card deck.
+ */
+@Composable
+private fun WalletStackDeckPage(
+    stack: StackEntity,
+    cards: List<CardEntity>,
+    hasAnyCardsInWallet: Boolean,
+    isCurrentPage: Boolean,
+    selectedCardId: Long?,
+    isReorderingCard: Boolean,
+    onSelectCard: (Long?) -> Unit,
+    onEditCard: (CardEntity) -> Unit,
+    onDeleteCard: (CardEntity) -> Unit,
+    onRequestMoveDialog: (CardEntity) -> Unit,
+    onReorderCards: (List<CardEntity>) -> Unit,
+    onReorderingChanged: (Boolean, Pair<Int, Int>?) -> Unit,
+    onOpenAddCardMenu: () -> Unit,
+    haptics: HapticsHelper? = null
+) {
+    val mainScrollState = rememberScrollState()
+    val density = LocalDensity.current
+    var bottomOverscrollUpPx by remember { mutableFloatStateOf(0f) }
+    var hasTriggeredOverscrollHaptic by remember { mutableStateOf(false) }
+    val showAllSlideThresholdPx = with(density) { 88.dp.toPx() }
+    val showAllImmediateThresholdPx = with(density) { 132.dp.toPx() }
+
+    var scrollBeforeSelection by remember { mutableIntStateOf(0) }
+    var wasCardSelected by remember { mutableStateOf(false) }
+    var scrollViewportHeightPx by remember { mutableIntStateOf(0) }
+    var detailsCardHeightPx by remember { mutableIntStateOf(0) }
+
+    val isCardSelected = isCurrentPage && selectedCardId != null && cards.any { it.id == selectedCardId }
+
+    LaunchedEffect(selectedCardId, isCurrentPage) {
+        if (!isCurrentPage) return@LaunchedEffect
+
+        val activeSelectedId = selectedCardId
+        val selectedIdx = if (activeSelectedId != null) {
+            cards.indexOfFirst { it.id == activeSelectedId }
+        } else {
+            -1
+        }
+
+        if (selectedIdx >= 0) {
+            if (!wasCardSelected) {
+                scrollBeforeSelection = mainScrollState.value
+                wasCardSelected = true
+            }
+
+            delay(150)
+            val estimatedDetailsAndFooterPx = if (detailsCardHeightPx > 0) {
+                detailsCardHeightPx + with(density) { 128.dp.toPx() }.roundToInt()
+            } else {
+                with(density) { 500.dp.toPx() }.roundToInt()
+            }
+            val finalStackAndSpacersPx = with(density) {
+                (8.dp + 210.dp + (selectedIdx * 72).dp + 20.dp).toPx()
+            }.roundToInt()
+            val estimatedFinalMaxScroll = if (scrollViewportHeightPx > 0) {
+                (finalStackAndSpacersPx + estimatedDetailsAndFooterPx - scrollViewportHeightPx).coerceAtLeast(0)
+            } else {
+                mainScrollState.maxValue
+            }
+            val firstTarget = min(mainScrollState.maxValue, estimatedFinalMaxScroll)
+            if (!mainScrollState.isScrollInProgress && firstTarget != mainScrollState.value) {
+                mainScrollState.animateScrollTo(
+                    value = firstTarget,
+                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                )
+            }
+
+            delay(220)
+            val settledTarget = mainScrollState.maxValue
+            if (!mainScrollState.isScrollInProgress && abs(settledTarget - mainScrollState.value) > 4) {
+                mainScrollState.animateScrollTo(
+                    value = settledTarget,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                )
+            }
+        } else if (wasCardSelected) {
+            wasCardSelected = false
+            bottomOverscrollUpPx = 0f
+            hasTriggeredOverscrollHaptic = false
+
+            val immediateRestore = scrollBeforeSelection.coerceIn(0, mainScrollState.maxValue)
+            if (mainScrollState.value != immediateRestore) {
+                mainScrollState.animateScrollTo(
+                    value = immediateRestore,
+                    animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+                )
+            }
+            if (scrollBeforeSelection > immediateRestore) {
+                delay(240)
+                val finalRestore = scrollBeforeSelection.coerceIn(0, mainScrollState.maxValue)
+                if (!mainScrollState.isScrollInProgress && mainScrollState.value != finalRestore) {
+                    mainScrollState.animateScrollTo(
+                        value = finalRestore,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+        }
+    }
+
+    val slideUpToShowAllConnection = remember(isCardSelected, showAllSlideThresholdPx, showAllImmediateThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isCardSelected && bottomOverscrollUpPx > 0f && available.y > 0f) {
+                    val consumedY = min(bottomOverscrollUpPx, available.y)
+                    bottomOverscrollUpPx = (bottomOverscrollUpPx - consumedY).coerceAtLeast(0f)
+                    if (bottomOverscrollUpPx < showAllSlideThresholdPx) {
+                        hasTriggeredOverscrollHaptic = false
+                    }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (!isCardSelected || source != NestedScrollSource.UserInput) return Offset.Zero
+
+                if (available.y < 0f && !mainScrollState.canScrollForward) {
+                    bottomOverscrollUpPx = (bottomOverscrollUpPx - available.y)
+                        .coerceIn(0f, showAllImmediateThresholdPx * 1.25f)
+
+                    if (bottomOverscrollUpPx >= showAllSlideThresholdPx && !hasTriggeredOverscrollHaptic) {
+                        hasTriggeredOverscrollHaptic = true
+                        haptics?.cardDragTick()
+                    }
+
+                    if (bottomOverscrollUpPx >= showAllImmediateThresholdPx) {
+                        bottomOverscrollUpPx = 0f
+                        hasTriggeredOverscrollHaptic = false
+                        haptics?.stackCollapse()
+                        onSelectCard(null)
+                    }
+                    return Offset(0f, available.y)
+                } else if (consumed.y > 0f) {
+                    bottomOverscrollUpPx = 0f
+                    hasTriggeredOverscrollHaptic = false
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (isCardSelected && bottomOverscrollUpPx >= showAllSlideThresholdPx) {
+                    bottomOverscrollUpPx = 0f
+                    hasTriggeredOverscrollHaptic = false
+                    haptics?.stackCollapse()
+                    onSelectCard(null)
+                    return available
+                }
+                bottomOverscrollUpPx = 0f
+                hasTriggeredOverscrollHaptic = false
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                if (size.height > 0) {
+                    scrollViewportHeightPx = size.height
+                }
+            }
+            .nestedScroll(slideUpToShowAllConnection)
+            .verticalScroll(mainScrollState, enabled = !isReorderingCard)
+    ) {
+        if (cards.isEmpty()) {
+            // Material 3 In-Theme Empty Stack State
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(72.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = stackPurposeIcon(StackPurpose.fromKey(stack.iconKey)),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "No Cards in ${stack.name}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (hasAnyCardsInWallet) {
+                                "Drag up from the + sign below to add a card, or move any card into ${stack.name} from its details."
+                            } else {
+                                "Drag up from the + sign at the bottom or tap below to scan a card with Camera OCR, NFC, or manual entry."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        FilledTonalButton(
+                            onClick = onOpenAddCardMenu,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("empty_stack_add_card_button"),
+                            shape = MaterialTheme.shapes.large
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Add Card",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            VerticalStackedCardsView(
+                cards = cards,
+                selectedCardId = selectedCardId,
+                onSelectCard = onSelectCard,
+                onEditCard = onEditCard,
+                onDeleteCard = onDeleteCard,
+                onRequestMoveDialog = onRequestMoveDialog,
+                onReorderCards = onReorderCards,
+                onDetailsHeightChanged = { heightPx ->
+                    if (heightPx > 0) {
+                        detailsCardHeightPx = heightPx
+                    }
+                },
+                onReorderingChanged = onReorderingChanged,
+                scrollState = mainScrollState,
+                viewportHeightPx = scrollViewportHeightPx,
+                slideUpProgress = (bottomOverscrollUpPx / showAllSlideThresholdPx).coerceIn(0f, 1f),
+                haptics = haptics
+            )
+        }
+    }
+}
+
+/**
  * Vertical stacked cards view in Material 3 Compose.
  * - Supports long-press dragging to reorder cards (shadowless)
  * - Keeps 3D tilt & holographic shining animation active even when no card is selected
@@ -1413,18 +1501,11 @@ fun WalletHomeScreen(
 @Composable
 private fun VerticalStackedCardsView(
     cards: List<CardEntity>,
-    activeStackId: Long,
-    stacks: List<StackEntity>,
-    railSide: StackRailSide,
-    stackDropBounds: Map<Long, Rect>,
-    hoveredDropStackId: Long?,
     selectedCardId: Long?,
     onSelectCard: (Long?) -> Unit,
     onEditCard: (CardEntity) -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
     onRequestMoveDialog: (CardEntity) -> Unit,
-    onMoveCardToStack: (CardEntity, Long) -> Unit,
-    onHoveredDropStackChanged: (Long?) -> Unit,
     onReorderCards: (List<CardEntity>) -> Unit = {},
     onDetailsHeightChanged: (Int) -> Unit = {},
     onReorderingChanged: (Boolean, Pair<Int, Int>?) -> Unit = { _, _ -> },
@@ -1451,13 +1532,6 @@ private fun VerticalStackedCardsView(
     val settleOffsetY = remember { Animatable(0f) }
     val settleOffsetX = remember { Animatable(0f) }
 
-    val currentStacks by rememberUpdatedState(stacks)
-    val currentActiveStackId by rememberUpdatedState(activeStackId)
-    val currentStackDropBounds by rememberUpdatedState(stackDropBounds)
-    val currentHoveredDropStackId by rememberUpdatedState(hoveredDropStackId)
-    val currentOnMoveCardToStack by rememberUpdatedState(onMoveCardToStack)
-    val currentOnHoveredDropStackChanged by rememberUpdatedState(onHoveredDropStackChanged)
-
     // Keep local card list synced with database whenever not actively dragging
     LaunchedEffect(cards, draggingCardId) {
         if (draggingCardId == null) {
@@ -1479,49 +1553,47 @@ private fun VerticalStackedCardsView(
         val maxOvershootPx = with(density) { 44.dp.toPx() }
 
         while (draggingCardId == activeDragId) {
-            if (currentHoveredDropStackId == null) {
-                val maxVisualY = (orderedCards.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
-                val visualSlotY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
-                val cardContentTop = topSpacerPx + visualSlotY
-                val cardViewportTop = cardContentTop - activeScroll.value
-                val cardViewportBottom = cardViewportTop + cardHeightPx
+            val maxVisualY = (orderedCards.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
+            val visualSlotY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
+            val cardContentTop = topSpacerPx + visualSlotY
+            val cardViewportTop = cardContentTop - activeScroll.value
+            val cardViewportBottom = cardViewportTop + cardHeightPx
 
-                val scrollDelta = when {
-                    cardViewportTop < edgeZonePx && activeScroll.canScrollBackward -> {
-                        val ratio = ((edgeZonePx - cardViewportTop) / edgeZonePx).coerceIn(0.2f, 1f)
-                        -(maxScrollSpeedPx * ratio)
-                    }
-                    cardViewportBottom > (viewportHeightPx - edgeZonePx) && activeScroll.canScrollForward -> {
-                        val ratio = ((cardViewportBottom - (viewportHeightPx - edgeZonePx)) / edgeZonePx).coerceIn(0.2f, 1f)
-                        (maxScrollSpeedPx * ratio)
-                    }
-                    else -> 0f
+            val scrollDelta = when {
+                cardViewportTop < edgeZonePx && activeScroll.canScrollBackward -> {
+                    val ratio = ((edgeZonePx - cardViewportTop) / edgeZonePx).coerceIn(0.2f, 1f)
+                    -(maxScrollSpeedPx * ratio)
                 }
+                cardViewportBottom > (viewportHeightPx - edgeZonePx) && activeScroll.canScrollForward -> {
+                    val ratio = ((cardViewportBottom - (viewportHeightPx - edgeZonePx)) / edgeZonePx).coerceIn(0.2f, 1f)
+                    (maxScrollSpeedPx * ratio)
+                }
+                else -> 0f
+            }
 
-                if (scrollDelta != 0f) {
-                    val consumed = activeScroll.scrollBy(scrollDelta)
-                    if (consumed != 0f) {
-                        totalDragOffsetY += consumed
-                        val updatedVisualY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
-                        var idx = orderedCards.indexOfFirst { it.id == activeDragId }
-                        while (idx >= 0 && idx < orderedCards.lastIndex && (updatedVisualY - (idx * stepPx)) > stepPx * 0.52f) {
-                            val updated = orderedCards.toMutableList()
-                            val moved = updated.removeAt(idx)
-                            idx += 1
-                            updated.add(idx, moved)
-                            orderedCards = updated
-                            haptics?.cardReorderTick()
-                            onReorderingChanged(true, (idx + 1) to updated.size)
-                        }
-                        while (idx > 0 && (updatedVisualY - (idx * stepPx)) < -stepPx * 0.52f) {
-                            val updated = orderedCards.toMutableList()
-                            val moved = updated.removeAt(idx)
-                            idx -= 1
-                            updated.add(idx, moved)
-                            orderedCards = updated
-                            haptics?.cardReorderTick()
-                            onReorderingChanged(true, (idx + 1) to updated.size)
-                        }
+            if (scrollDelta != 0f) {
+                val consumed = activeScroll.scrollBy(scrollDelta)
+                if (consumed != 0f) {
+                    totalDragOffsetY += consumed
+                    val updatedVisualY = (dragStartSlotYPx + totalDragOffsetY).coerceIn(-maxOvershootPx, maxVisualY)
+                    var idx = orderedCards.indexOfFirst { it.id == activeDragId }
+                    while (idx >= 0 && idx < orderedCards.lastIndex && (updatedVisualY - (idx * stepPx)) > stepPx * 0.52f) {
+                        val updated = orderedCards.toMutableList()
+                        val moved = updated.removeAt(idx)
+                        idx += 1
+                        updated.add(idx, moved)
+                        orderedCards = updated
+                        haptics?.cardReorderTick()
+                        onReorderingChanged(true, (idx + 1) to updated.size)
+                    }
+                    while (idx > 0 && (updatedVisualY - (idx * stepPx)) < -stepPx * 0.52f) {
+                        val updated = orderedCards.toMutableList()
+                        val moved = updated.removeAt(idx)
+                        idx -= 1
+                        updated.add(idx, moved)
+                        orderedCards = updated
+                        haptics?.cardReorderTick()
+                        onReorderingChanged(true, (idx + 1) to updated.size)
                     }
                 }
             }
@@ -1558,16 +1630,13 @@ private fun VerticalStackedCardsView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(
-                start = if (railSide == StackRailSide.LEFT) 8.dp else 14.dp,
-                end = if (railSide == StackRailSide.RIGHT) 8.dp else 14.dp
-            ),
+            .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Overlapping Stack of Cards:
-        // - Hold any card to lift & drag it to reorder OR drop onto any stack on the side rail
+        // - Hold any card to lift & drag it into a new position smoothly
         // - Tap any card to reveal details while cards below glide smoothly left without jumping behind the selected card
         BoxWithConstraints(
             modifier = Modifier
@@ -1606,7 +1675,6 @@ private fun VerticalStackedCardsView(
                     }
 
                     val targetScale = when {
-                        isBeingDragged && hoveredDropStackId != null -> 0.84f
                         isBeingDragged -> 1.055f
                         isAnyCardDragging -> 0.975f
                         isSelected -> 1.015f
@@ -1688,8 +1756,6 @@ private fun VerticalStackedCardsView(
                         else -> 0f
                     }
 
-                    var cardRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1703,16 +1769,12 @@ private fun VerticalStackedCardsView(
                                     else -> index.toFloat()
                                 }
                             )
-                            .onGloballyPositioned { coords ->
-                                cardRootCoords = coords
-                            }
                             // Place pointerInput BEFORE graphicsLayer so visual translation never perturbs pointer deltas
                             .pointerInput(card.id) {
                                 val touchSlop = viewConfiguration.touchSlop
                                 val holdMoveTolerancePx = min(touchSlop, with(density) { 10.dp.toPx() })
                                 val holdDurationMs = maxOf(viewConfiguration.longPressTimeoutMillis, 480L)
                                 val maxHorizontalDriftPx = with(density) { 26.dp.toPx() }
-                                val railDropSlopPx = with(density) { 18.dp.toPx() }
 
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1808,63 +1870,36 @@ private fun VerticalStackedCardsView(
                                                 totalDragOffsetY = (dragStartSlotYPx + nextTotalY)
                                                     .coerceIn(-maxOvershootPx, upperVisualBound) - dragStartSlotYPx
 
-                                                val canDropToOtherStacks = currentStacks.size > 1
-                                                val railAllowancePx = if (canDropToOtherStacks) {
-                                                    with(density) { 128.dp.toPx() }
-                                                } else {
-                                                    maxHorizontalDriftPx
-                                                }
-                                                rawDragOffsetX = (rawDragOffsetX + delta.x * if (canDropToOtherStacks) 0.85f else 0.28f)
-                                                    .coerceIn(-railAllowancePx, railAllowancePx)
-                                                dragTiltDegrees = ((delta.x * 0.14f) + (rawDragOffsetX / railAllowancePx) * 2.6f)
+                                                rawDragOffsetX = (rawDragOffsetX + delta.x * 0.28f)
+                                                    .coerceIn(-maxHorizontalDriftPx, maxHorizontalDriftPx)
+                                                dragTiltDegrees = ((delta.x * 0.14f) + (rawDragOffsetX / maxHorizontalDriftPx) * 2.2f)
                                                     .coerceIn(-3.5f, 3.5f)
 
-                                                // Check if finger is over a numbered stack pill on the Left/Right rail
-                                                val pointerRoot = cardRootCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
-                                                val hitStackId = if (canDropToOtherStacks && pointerRoot != null) {
-                                                    currentStackDropBounds.entries.firstOrNull { (stackId, rect) ->
-                                                        stackId != currentActiveStackId && rect.inflate(railDropSlopPx).contains(pointerRoot)
-                                                    }?.key
-                                                } else {
-                                                    null
-                                                }
-                                                if (hitStackId != currentHoveredDropStackId) {
-                                                    currentOnHoveredDropStackChanged(hitStackId)
-                                                    if (hitStackId != null) {
-                                                        haptics?.cardSelect()
+                                                val currentVisualY = dragStartSlotYPx + totalDragOffsetY
+                                                var curIdx = orderedCards.indexOfFirst { it.id == card.id }
+                                                if (curIdx != -1) {
+                                                    while ((currentVisualY - (curIdx * stepPx)) > stepPx * 0.52f && curIdx < orderedCards.lastIndex) {
+                                                        val updated = orderedCards.toMutableList()
+                                                        val moved = updated.removeAt(curIdx)
+                                                        curIdx += 1
+                                                        updated.add(curIdx, moved)
+                                                        orderedCards = updated
+                                                        haptics?.cardReorderTick()
+                                                        onReorderingChanged(true, (curIdx + 1) to updated.size)
                                                     }
-                                                }
-
-                                                if (hitStackId == null) {
-                                                    val currentVisualY = dragStartSlotYPx + totalDragOffsetY
-                                                    var curIdx = orderedCards.indexOfFirst { it.id == card.id }
-                                                    if (curIdx != -1) {
-                                                        while ((currentVisualY - (curIdx * stepPx)) > stepPx * 0.52f && curIdx < orderedCards.lastIndex) {
-                                                            val updated = orderedCards.toMutableList()
-                                                            val moved = updated.removeAt(curIdx)
-                                                            curIdx += 1
-                                                            updated.add(curIdx, moved)
-                                                            orderedCards = updated
-                                                            haptics?.cardReorderTick()
-                                                            onReorderingChanged(true, (curIdx + 1) to updated.size)
-                                                        }
-                                                        while ((currentVisualY - (curIdx * stepPx)) < -stepPx * 0.52f && curIdx > 0) {
-                                                            val updated = orderedCards.toMutableList()
-                                                            val moved = updated.removeAt(curIdx)
-                                                            curIdx -= 1
-                                                            updated.add(curIdx, moved)
-                                                            orderedCards = updated
-                                                            haptics?.cardReorderTick()
-                                                            onReorderingChanged(true, (curIdx + 1) to updated.size)
-                                                        }
+                                                    while ((currentVisualY - (curIdx * stepPx)) < -stepPx * 0.52f && curIdx > 0) {
+                                                        val updated = orderedCards.toMutableList()
+                                                        val moved = updated.removeAt(curIdx)
+                                                        curIdx -= 1
+                                                        updated.add(curIdx, moved)
+                                                        orderedCards = updated
+                                                        haptics?.cardReorderTick()
+                                                        onReorderingChanged(true, (curIdx + 1) to updated.size)
                                                     }
                                                 }
                                             }
                                         }
                                     } finally {
-                                        val dropTargetStackId = currentHoveredDropStackId
-                                        currentOnHoveredDropStackChanged(null)
-
                                         val finalOrder = orderedCards
                                         val finalIdx = finalOrder.indexOfFirst { it.id == card.id }.coerceAtLeast(0)
                                         val upperVisualBound = (finalOrder.lastIndex.coerceAtLeast(0) * stepPx) + maxOvershootPx
@@ -1880,23 +1915,9 @@ private fun VerticalStackedCardsView(
                                         dragTiltDegrees = 0f
                                         onReorderingChanged(false, null)
 
-                                        if (dropTargetStackId != null && dropTargetStackId != currentActiveStackId) {
-                                            val targetIdx = currentStacks.indexOfFirst { it.id == dropTargetStackId }
-                                            val targetStack = currentStacks.getOrNull(targetIdx)
-                                            haptics?.success()
-                                            currentOnMoveCardToStack(card, dropTargetStackId)
-                                            if (targetStack != null) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Moved to #${targetIdx + 1} • ${targetStack.name}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        } else {
-                                            haptics?.cardDropSettle()
-                                            if (orderChanged) {
-                                                onReorderCards(finalOrder)
-                                            }
+                                        haptics?.cardDropSettle()
+                                        if (orderChanged) {
+                                            onReorderCards(finalOrder)
                                         }
 
                                         coroutineScope.launch {
@@ -2011,7 +2032,7 @@ private fun VerticalStackedCardsView(
                             }
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 // Copy Card Number Button (replaces favorite star mark)
@@ -2021,7 +2042,6 @@ private fun VerticalStackedCardsView(
                                         clipboardManager.setText(AnnotatedString(activeCard.cardNumber))
                                         Toast.makeText(context, "Card number copied", Toast.LENGTH_SHORT).show()
                                     },
-                                    modifier = Modifier.size(38.dp),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -2030,7 +2050,7 @@ private fun VerticalStackedCardsView(
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
                                         contentDescription = "Copy Card Number",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
@@ -2040,7 +2060,6 @@ private fun VerticalStackedCardsView(
                                         haptics?.stackCollapse()
                                         onSelectCard(null)
                                     },
-                                    modifier = Modifier.size(38.dp),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2068,7 +2087,7 @@ private fun VerticalStackedCardsView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -2095,14 +2114,13 @@ private fun VerticalStackedCardsView(
                                         onClick = {
                                             haptics?.cardSelect()
                                             isNumberRevealed = !isNumberRevealed
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                        }
                                     ) {
                                         Icon(
                                             imageVector = if (isNumberRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                             contentDescription = if (isNumberRevealed) "Hide" else "Show",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                     IconButton(
@@ -2110,14 +2128,13 @@ private fun VerticalStackedCardsView(
                                             haptics?.cardSelect()
                                             clipboardManager.setText(AnnotatedString(activeCard.cardNumber))
                                             Toast.makeText(context, "Card number copied", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                        }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Copy",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                 }

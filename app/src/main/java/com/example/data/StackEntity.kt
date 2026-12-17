@@ -27,8 +27,3 @@ enum class StackPurpose(val key: String, val label: String) {
             entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: WALLET
     }
 }
-
-enum class StackRailSide {
-    LEFT,
-    RIGHT
-}

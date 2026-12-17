@@ -13,7 +13,6 @@ import com.example.data.CardEntity
 import com.example.data.SharedImageHelper
 import com.example.data.StackEntity
 import com.example.data.StackPurpose
-import com.example.data.StackRailSide
 import com.example.data.WalletRepository
 import com.example.security.BiometricAuthManager
 import com.example.security.HapticSensitivity
@@ -65,15 +64,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _activeStackId = MutableStateFlow(prefs.getLong("pref_active_stack_id", 1L))
     val activeStackId: StateFlow<Long> = _activeStackId.asStateFlow()
-
-    private val _stackRailSide = MutableStateFlow(
-        try {
-            StackRailSide.valueOf(prefs.getString("pref_stack_rail_side", StackRailSide.LEFT.name) ?: StackRailSide.LEFT.name)
-        } catch (_: Exception) {
-            StackRailSide.LEFT
-        }
-    )
-    val stackRailSide: StateFlow<StackRailSide> = _stackRailSide.asStateFlow()
 
     private val _currentScreen = MutableStateFlow(AppScreen.WALLET_HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
@@ -361,12 +351,6 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
     fun selectStack(stackId: Long) {
         _activeStackId.value = stackId
         prefs.edit().putLong("pref_active_stack_id", stackId).apply()
-    }
-
-    fun toggleStackRailSide() {
-        val next = if (_stackRailSide.value == StackRailSide.LEFT) StackRailSide.RIGHT else StackRailSide.LEFT
-        _stackRailSide.value = next
-        prefs.edit().putString("pref_stack_rail_side", next.name).apply()
     }
 
     fun createStack(name: String, iconKey: String, selectAfterCreate: Boolean = true, cardToMove: CardEntity? = null) {

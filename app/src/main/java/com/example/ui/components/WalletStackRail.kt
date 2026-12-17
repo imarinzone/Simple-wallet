@@ -1,21 +1,28 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -35,8 +42,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.Flight
-import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
-import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Work
@@ -46,7 +51,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -56,25 +60,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CardEntity
 import com.example.data.StackEntity
 import com.example.data.StackPurpose
-import com.example.data.StackRailSide
 import com.example.security.HapticsHelper
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
 
 fun stackPurposeIcon(purpose: StackPurpose): ImageVector {
     return when (purpose) {
@@ -88,232 +108,255 @@ fun stackPurposeIcon(purpose: StackPurpose): ImageVector {
     }
 }
 
+private fun buildScallopedClockPath(
+    cx: Float,
+    cy: Float,
+    baseR: Float,
+    lobes: Int = 8,
+    lobeDepthRatio: Float = 0.14f
+): Path {
+    val path = Path()
+    val steps = 180
+    val stepAngle = (2.0 * PI) / steps
+    var first = true
+    for (i in 0..steps) {
+        val angle = i * stepAngle
+        val r = baseR - (baseR * lobeDepthRatio * (0.5f - 0.5f * cos(lobes * angle).toFloat()))
+        val x = cx + r * cos(angle).toFloat()
+        val y = cy + r * sin(angle).toFloat()
+        if (first) {
+            path.moveTo(x, y)
+            first = false
+        } else {
+            path.lineTo(x, y)
+        }
+    }
+    path.close()
+    return path
+}
+
 /**
- * Vertical numbered stack rail anchored on the Left or Right edge of the Wallet Home screen.
- * Each stack displays its 1-based number, category icon, and card count, and doubles as a
- * magnetic drop zone when holding and dragging a card from the active deck.
+ * Integrated "New Stack" pager page shown when swiping past the last stack.
+ * Uses the exact same rotating scalloped Pixel '+' badge as the rest of the app;
+ * long-pressing the '+' badge plays a scalloped bloom animation and creates a new stack.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun WalletStackRail(
-    stacks: List<StackEntity>,
-    activeStackId: Long,
-    cardCountsByStack: Map<Long, Int>,
-    railSide: StackRailSide,
-    isCardDragging: Boolean,
-    hoveredDropStackId: Long?,
-    onSelectStack: (Long) -> Unit,
-    onManageStack: (StackEntity) -> Unit,
-    onAddStack: () -> Unit,
-    onToggleRailSide: () -> Unit,
-    onStackBoundsChanged: (Long, Rect) -> Unit,
+fun NewStackPlusPage(
+    nextStackNumber: Int,
+    onCreateStackTriggered: () -> Unit,
     haptics: HapticsHelper? = null,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    val holdProgress = remember { Animatable(0f) }
+    val bloomWave = remember { Animatable(0f) }
+    var isHolding by remember { mutableStateOf(false) }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val sheetSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+
+    val infiniteTransition = rememberInfiniteTransition(label = "newStackPlusClock")
+    val idleRotation by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "newStackIdleRotation"
+    )
+
+    val subtitleColor by animateColorAsState(
+        targetValue = if (isHolding) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "newStackHintColor"
+    )
+
+    BoxWithConstraints(
         modifier = modifier
-            .width(60.dp)
-            .fillMaxHeight()
-            .navigationBarsPadding()
-            .padding(
-                start = if (railSide == StackRailSide.LEFT) 6.dp else 2.dp,
-                end = if (railSide == StackRailSide.RIGHT) 6.dp else 2.dp,
-                top = 6.dp,
-                bottom = 92.dp
-            )
-            .testTag("wallet_stack_rail"),
-        shape = RoundedCornerShape(24.dp),
-        color = if (isCardDragging) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = if (isCardDragging) 1.5.dp else 1.dp,
-            color = if (isCardDragging) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        )
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center
     ) {
+        val minDimPx = min(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        val baseRadiusPx = (minDimPx * 0.145f).coerceIn(
+            with(density) { 50.dp.toPx() },
+            with(density) { 82.dp.toPx() }
+        )
+        val touchSizeDp = with(density) { (baseRadiusPx * 2.5f).toDp() }
+
         Column(
             modifier = Modifier
-                .fillMaxHeight()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.Center
         ) {
-            // Top Dock Side Switch Button (Left <-> Right)
-            IconButton(
-                onClick = {
-                    haptics?.cardSelect()
-                    onToggleRailSide()
-                },
+            Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("toggle_stack_rail_side_button")
-            ) {
-                Icon(
-                    imageVector = if (railSide == StackRailSide.LEFT) {
-                        Icons.Default.KeyboardDoubleArrowRight
-                    } else {
-                        Icons.Default.KeyboardDoubleArrowLeft
-                    },
-                    contentDescription = if (railSide == StackRailSide.LEFT) {
-                        "Move stack rail to right"
-                    } else {
-                        "Move stack rail to left"
-                    },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+                    .size(touchSizeDp)
+                    .testTag("new_stack_plus_handle")
+                    .semantics {
+                        contentDescription = "Press and hold plus to create stack $nextStackNumber"
+                    }
+                    .pointerInput(baseRadiusPx) {
+                        val moveSlopPx = viewConfiguration.touchSlop
+                        val centerX = size.width / 2f
+                        val centerY = size.height / 2f
+                        val hitRadiusPx = baseRadiusPx * 1.15f
 
-            // Scrollable Numbered Stack List
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-            ) {
-                stacks.forEachIndexed { index, stack ->
-                    val stackNumber = index + 1
-                    val isSelected = stack.id == activeStackId
-                    val isDropTarget = hoveredDropStackId == stack.id && !isSelected
-                    val cardCount = cardCountsByStack[stack.id] ?: 0
-                    val purpose = StackPurpose.fromKey(stack.iconKey)
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val dist = hypot(down.position.x - centerX, down.position.y - centerY)
+                            if (dist > hitRadiusPx) return@awaitEachGesture
 
-                    val pillScale by animateFloatAsState(
-                        targetValue = when {
-                            isDropTarget -> 1.12f
-                            isSelected -> 1.02f
-                            else -> 1f
-                        },
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
-                        label = "stackPillScale_${stack.id}"
-                    )
+                            var canceledByMove = false
+                            var holdSucceeded = false
+                            var totalMove = 0f
+                            isHolding = true
+                            haptics?.cardSelect()
 
-                    val containerColor by animateColorAsState(
-                        targetValue = when {
-                            isDropTarget -> MaterialTheme.colorScheme.primary
-                            isSelected -> MaterialTheme.colorScheme.primaryContainer
-                            isCardDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
-                            else -> MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        label = "stackPillColor_${stack.id}"
-                    )
-
-                    val contentColor by animateColorAsState(
-                        targetValue = when {
-                            isDropTarget -> MaterialTheme.colorScheme.onPrimary
-                            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        label = "stackPillText_${stack.id}"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(width = 48.dp, height = 58.dp)
-                            .onGloballyPositioned { coords ->
-                                onStackBoundsChanged(stack.id, coords.boundsInRoot())
-                            }
-                            .graphicsLayer {
-                                scaleX = pillScale
-                                scaleY = pillScale
-                            }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(containerColor)
-                            .border(
-                                width = if (isDropTarget || isSelected) 1.5.dp else 1.dp,
-                                color = when {
-                                    isDropTarget -> MaterialTheme.colorScheme.primary
-                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                },
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .combinedClickable(
-                                onClick = {
-                                    if (isSelected) {
-                                        haptics?.cardSelect()
-                                        onManageStack(stack)
-                                    } else {
-                                        haptics?.cardSelect()
-                                        onSelectStack(stack.id)
-                                    }
-                                },
-                                onLongClick = {
-                                    haptics?.cardPickUp()
-                                    onManageStack(stack)
+                            val holdJob = coroutineScope.launch {
+                                bloomWave.snapTo(0f)
+                                val halfPointJob = launch {
+                                    delay(240L)
+                                    haptics?.cardDragTick()
                                 }
-                            )
-                            .testTag("stack_rail_item_$stackNumber"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = "$stackNumber",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = contentColor
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = stackPurposeIcon(purpose),
-                                    contentDescription = stack.name,
-                                    tint = contentColor.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(11.dp)
+                                holdProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
                                 )
-                                Text(
-                                    text = "$cardCount",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = contentColor.copy(alpha = 0.85f)
+                                halfPointJob.cancel()
+                                holdSucceeded = true
+                                haptics?.success()
+                                bloomWave.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
                                 )
+                                holdProgress.snapTo(0f)
+                                bloomWave.snapTo(0f)
+                                isHolding = false
+                                onCreateStackTriggered()
+                            }
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        break
+                                    }
+                                    totalMove += change.positionChange().getDistance()
+                                    val netDist = (change.position - down.position).getDistance()
+                                    if (totalMove > moveSlopPx * 1.5f || netDist > moveSlopPx * 1.5f) {
+                                        canceledByMove = true
+                                        break
+                                    }
+                                }
+                            } finally {
+                                if (!holdSucceeded) {
+                                    holdJob.cancel()
+                                    isHolding = false
+                                    coroutineScope.launch {
+                                        if (!canceledByMove && holdProgress.value < 0.25f) {
+                                            // Subtle bounce cue on quick tap
+                                            holdProgress.animateTo(0.22f, tween(90))
+                                        }
+                                        holdProgress.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        )
+                                        bloomWave.snapTo(0f)
+                                    }
+                                }
                             }
                         }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val progress = holdProgress.value
+                    val bloom = bloomWave.value
+
+                    val activeScale = 1f + (progress * 0.16f) + (bloom * 0.12f)
+                    val currentRadius = baseRadiusPx * activeScale
+                    val fillColor = lerp(sheetSurfaceColor, primaryContainer, progress)
+                    val currentRot = idleRotation + (progress * 52f) + (bloom * 38f)
+
+                    // Outer expanding scalloped bloom wave while holding or completing
+                    if (progress > 0.02f || bloom > 0.01f) {
+                        val rippleRadius = baseRadiusPx * (1.02f + progress * 0.42f + bloom * 0.55f)
+                        val rippleAlpha = ((1f - bloom) * (0.18f + progress * 0.42f)).coerceIn(0f, 0.7f)
+                        rotate(currentRot * 0.75f, pivot = Offset(cx, cy)) {
+                            val haloPath = buildScallopedClockPath(cx, cy, rippleRadius)
+                            drawPath(
+                                path = haloPath,
+                                color = primaryColor.copy(alpha = rippleAlpha),
+                                style = Stroke(width = (2.dp.toPx() + progress * 1.5.dp.toPx()))
+                            )
+                        }
+                    }
+
+                    // Main scalloped badge matching bottom '+' badge
+                    rotate(currentRot, pivot = Offset(cx, cy)) {
+                        val clockPath = buildScallopedClockPath(cx, cy, currentRadius)
+                        drawPath(
+                            path = clockPath,
+                            color = fillColor.copy(alpha = 0.96f),
+                            style = Fill
+                        )
+                        drawPath(
+                            path = clockPath,
+                            color = primaryColor.copy(alpha = 0.90f),
+                            style = Stroke(width = (2.4f + progress * 1.4f).dp.toPx())
+                        )
+                    }
+
+                    // Geometric centered '+' cross
+                    val plusHalfArm = baseRadiusPx * (0.30f + progress * 0.06f)
+                    val plusStrokeWidth = (baseRadiusPx * 0.072f).coerceIn(3.dp.toPx(), 6.5.dp.toPx()) + (1.5.dp.toPx() * progress)
+                    rotate(progress * 90f, pivot = Offset(cx, cy)) {
+                        drawLine(
+                            color = primaryColor,
+                            start = Offset(cx - plusHalfArm, cy),
+                            end = Offset(cx + plusHalfArm, cy),
+                            strokeWidth = plusStrokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = primaryColor,
+                            start = Offset(cx, cy - plusHalfArm),
+                            end = Offset(cx, cy + plusHalfArm),
+                            strokeWidth = plusStrokeWidth,
+                            cap = StrokeCap.Round
+                        )
                     }
                 }
             }
 
-            // Bottom Add New Stack Button
-            IconButton(
-                onClick = {
-                    haptics?.cardSelect()
-                    onAddStack()
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("add_stack_button")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Create New Stack",
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = if (isHolding) "Creating Stack #$nextStackNumber..." else "Hold + to create a new stack",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (isHolding) FontWeight.Bold else FontWeight.Medium,
+                color = subtitleColor,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Swipe back to switch between stacks",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -358,7 +401,7 @@ fun CreateOrEditStackDialog(
                 )
 
                 Text(
-                    text = "Quick Label & Purpose",
+                    text = "Category",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
