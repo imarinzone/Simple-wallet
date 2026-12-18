@@ -24,7 +24,8 @@ data class CardEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,
     val slotIndex: Int = 0,
-    val stackId: Long = 1L
+    val stackId: Long = 1L,
+    val isHidden: Boolean = false
 ) {
     val isPaymentCard: Boolean
         get() = cardType.uppercase() in listOf(

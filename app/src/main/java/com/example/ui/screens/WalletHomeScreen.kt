@@ -147,6 +147,7 @@ import com.example.data.StackPurpose
 import com.example.security.HapticsHelper
 import com.example.ui.components.CreateOrEditStackDialog
 import com.example.ui.components.CreditCardItem
+import com.example.ui.components.HiddenCardsDialog
 import com.example.ui.components.MoveCardToStackDialog
 import com.example.ui.components.NewStackPlusPage
 import com.example.ui.components.stackPurposeIcon
@@ -210,6 +211,7 @@ fun WalletHomeScreen(
     onRenameStack: (StackEntity, String, String) -> Unit = { _, _, _ -> },
     onDeleteStack: (StackEntity) -> Unit = {},
     onMoveCardToStack: (CardEntity, Long) -> Unit = { _, _ -> },
+    onToggleCardHidden: (CardEntity, Boolean) -> Unit = { _, _ -> },
     onAddNewCard: () -> Unit,
     onChooseCameraScan: () -> Unit = onAddNewCard,
     onChooseNfcScan: () -> Unit = onAddNewCard,
@@ -229,6 +231,7 @@ fun WalletHomeScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var showMenu by remember { mutableStateOf(false) }
+    var showHiddenCardsDialog by remember { mutableStateOf(false) }
     var cardToDelete by remember { mutableStateOf<CardEntity?>(null) }
     var selectedCardId by remember { mutableStateOf<Long?>(null) }
     var isReorderingCard by remember { mutableStateOf(false) }
@@ -254,13 +257,21 @@ fun WalletHomeScreen(
     val stackIdsSet = remember(resolvedStacks) { resolvedStacks.map { it.id }.toSet() }
     val fallbackStackId = resolvedStacks.first().id
 
-    val cardsByStack = remember(cards, stackIdsSet, fallbackStackId) {
-        cards.groupBy { card ->
+    val visibleCards = remember(cards) { cards.filter { !it.isHidden } }
+    val hiddenCards = remember(cards) { cards.filter { it.isHidden } }
+
+    val cardsByStack = remember(visibleCards, stackIdsSet, fallbackStackId) {
+        visibleCards.groupBy { card ->
             if (card.stackId in stackIdsSet) card.stackId else fallbackStackId
         }
     }
     val cardCountsByStack = remember(cardsByStack) {
         cardsByStack.mapValues { it.value.size }
+    }
+    val hiddenCountByStack = remember(hiddenCards, stackIdsSet, fallbackStackId) {
+        hiddenCards.groupingBy { card ->
+            if (card.stackId in stackIdsSet) card.stackId else fallbackStackId
+        }.eachCount()
     }
 
     val currentPage = pagerState.currentPage.coerceIn(0, totalPages - 1)
@@ -330,7 +341,7 @@ fun WalletHomeScreen(
     }
 
     // Show the bottom '+' badge ONLY on stack pages when no card is selected or being reordered
-    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null && !isReorderingCard && !isOnNewStackPage
+    val isPlusSignOn = !isCardSelected && !isOverlayOpen && cardToDelete == null && !showHiddenCardsDialog && !isReorderingCard && !isOnNewStackPage
 
     Box(
         modifier = modifier
@@ -436,6 +447,31 @@ fun WalletHomeScreen(
                                 onClick = {
                                     showMenu = false
                                     onNavigateToSettings()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (hiddenCards.isNotEmpty()) {
+                                            "Hidden Cards (${hiddenCards.size})"
+                                        } else {
+                                            "Hidden Cards"
+                                        },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary
+                                    )
+                                },
+                                modifier = Modifier.testTag("menu_hidden_cards_item"),
+                                onClick = {
+                                    showMenu = false
+                                    showHiddenCardsDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -550,10 +586,12 @@ fun WalletHomeScreen(
                 if (page < resolvedStacks.size) {
                     val pageStack = resolvedStacks[page]
                     val cardsForPage = cardsByStack[pageStack.id].orEmpty()
+                    val hiddenInPage = hiddenCountByStack[pageStack.id] ?: 0
                     WalletStackDeckPage(
                         stack = pageStack,
                         cards = cardsForPage,
-                        hasAnyCardsInWallet = cards.isNotEmpty(),
+                        hiddenCountInStack = hiddenInPage,
+                        hasAnyCardsInWallet = visibleCards.isNotEmpty(),
                         isCurrentPage = page == currentPage,
                         selectedCardId = if (page == currentPage) selectedCardId else null,
                         isReorderingCard = isReorderingCard,
@@ -564,8 +602,20 @@ fun WalletHomeScreen(
                             }
                         },
                         onEditCard = onEditCard,
+                        onHideCard = { card ->
+                            onToggleCardHidden(card, true)
+                            if (selectedCardId == card.id) {
+                                selectedCardId = null
+                            }
+                            Toast.makeText(
+                                context,
+                                "Hidden \"${card.title.ifBlank { "card" }}\" — find it in Menu → Hidden Cards",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
                         onDeleteCard = { card -> cardToDelete = card },
                         onRequestMoveDialog = { card -> cardToMoveToStack = card },
+                        onOpenHiddenCards = { showHiddenCardsDialog = true },
                         onReorderCards = onReorderCards,
                         onReorderingChanged = { active, pos ->
                             isReorderingCard = active
@@ -1211,6 +1261,31 @@ fun WalletHomeScreen(
                 }
             )
         }
+
+        // Hidden Cards Manager Dialog
+        if (showHiddenCardsDialog) {
+            HiddenCardsDialog(
+                hiddenCards = hiddenCards,
+                stacks = resolvedStacks,
+                onDismiss = { showHiddenCardsDialog = false },
+                onUnhideCard = { card ->
+                    onToggleCardHidden(card, false)
+                    Toast.makeText(
+                        context,
+                        "Restored \"${card.title.ifBlank { "card" }}\" to stack",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onEditCard = { card ->
+                    showHiddenCardsDialog = false
+                    onEditCard(card)
+                },
+                onDeleteCard = { card ->
+                    showHiddenCardsDialog = false
+                    cardToDelete = card
+                }
+            )
+        }
     }
 }
 
@@ -1222,14 +1297,17 @@ fun WalletHomeScreen(
 private fun WalletStackDeckPage(
     stack: StackEntity,
     cards: List<CardEntity>,
+    hiddenCountInStack: Int,
     hasAnyCardsInWallet: Boolean,
     isCurrentPage: Boolean,
     selectedCardId: Long?,
     isReorderingCard: Boolean,
     onSelectCard: (Long?) -> Unit,
     onEditCard: (CardEntity) -> Unit,
+    onHideCard: (CardEntity) -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
     onRequestMoveDialog: (CardEntity) -> Unit,
+    onOpenHiddenCards: () -> Unit,
     onReorderCards: (List<CardEntity>) -> Unit,
     onReorderingChanged: (Boolean, Pair<Int, Int>?) -> Unit,
     onOpenAddCardMenu: () -> Unit,
@@ -1437,10 +1515,16 @@ private fun WalletStackDeckPage(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (hasAnyCardsInWallet) {
-                                "Drag up from the + sign below to add a card, or move any card into ${stack.name} from its details."
-                            } else {
-                                "Drag up from the + sign at the bottom or tap below to scan a card with Camera OCR, NFC, or manual entry."
+                            text = when {
+                                hiddenCountInStack > 0 -> {
+                                    "All $hiddenCountInStack ${if (hiddenCountInStack == 1) "card" else "cards"} in ${stack.name} ${if (hiddenCountInStack == 1) "is" else "are"} currently hidden. Restore them anytime or add a new card."
+                                }
+                                hasAnyCardsInWallet -> {
+                                    "Drag up from the + sign below to add a card, or move any card into ${stack.name} from its details."
+                                }
+                                else -> {
+                                    "Drag up from the + sign at the bottom or tap below to scan a card with Camera OCR, NFC, or manual entry."
+                                }
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1465,6 +1549,29 @@ private fun WalletStackDeckPage(
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
+                        if (hiddenCountInStack > 0) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(
+                                onClick = {
+                                    haptics?.cardSelect()
+                                    onOpenHiddenCards()
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("empty_stack_view_hidden_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VisibilityOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "View $hiddenCountInStack Hidden ${if (hiddenCountInStack == 1) "Card" else "Cards"}",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1474,6 +1581,7 @@ private fun WalletStackDeckPage(
                 selectedCardId = selectedCardId,
                 onSelectCard = onSelectCard,
                 onEditCard = onEditCard,
+                onHideCard = onHideCard,
                 onDeleteCard = onDeleteCard,
                 onRequestMoveDialog = onRequestMoveDialog,
                 onReorderCards = onReorderCards,
@@ -1504,6 +1612,7 @@ private fun VerticalStackedCardsView(
     selectedCardId: Long?,
     onSelectCard: (Long?) -> Unit,
     onEditCard: (CardEntity) -> Unit,
+    onHideCard: (CardEntity) -> Unit,
     onDeleteCard: (CardEntity) -> Unit,
     onRequestMoveDialog: (CardEntity) -> Unit,
     onReorderCards: (List<CardEntity>) -> Unit = {},
@@ -2301,7 +2410,7 @@ private fun VerticalStackedCardsView(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Quick Edit, Move Stack & Delete actions
+                        // Quick Edit, Move Stack, Hide & Delete actions
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2348,6 +2457,25 @@ private fun VerticalStackedCardsView(
                                 Icon(
                                     imageVector = Icons.Default.SwapHoriz,
                                     contentDescription = "Move Card to Another Stack",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = {
+                                    onHideCard(activeCard)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("card_detail_hide_button"),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VisibilityOff,
+                                    contentDescription = "Hide Card from Stack",
                                     modifier = Modifier.size(20.dp)
                                 )
                             }

@@ -325,6 +325,9 @@ fun MainAppContent(
                         onMoveCardToStack = { card, targetStackId ->
                             viewModel.moveCardToStack(card, targetStackId)
                         },
+                        onToggleCardHidden = { card, hidden ->
+                            viewModel.setCardHidden(card, hidden)
+                        },
                         onAddNewCard = {
                             haptics?.cardSelect()
                             startInManualMode = false

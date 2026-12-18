@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -255,6 +256,129 @@ class WalletRepositoryTest {
             assertTrue(cursor.moveToFirst())
             assertEquals("Legacy Card", cursor.getString(0))
             assertEquals(1L, cursor.getLong(1))
+        }
+        openHelper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun testHideAndUnhideCardAndPreserveInBackup() = runBlocking {
+        val personalId = repository.ensureDefaultStack()
+        val couponId = repository.saveCard(
+            CardEntity(
+                title = "Expired Voucher",
+                cardholderName = "JANE DOE",
+                cardNumber = "CPN-9921",
+                expiryDate = "01/24",
+                cardType = "VOUCHER",
+                category = "VOUCHER",
+                stackId = personalId
+            )
+        )
+        val activeId = repository.saveCard(
+            CardEntity(
+                title = "Active Visa",
+                cardholderName = "JANE DOE",
+                cardNumber = "4111111111111111",
+                expiryDate = "12/29",
+                stackId = personalId
+            )
+        )
+
+        repository.setCardHidden(couponId, true)
+
+        val cardsAfterHide = repository.allCards.first()
+        assertTrue(cardsAfterHide.first { it.id == couponId }.isHidden)
+        assertFalse(cardsAfterHide.first { it.id == activeId }.isHidden)
+
+        // Encrypted backup must retain both visible and hidden cards with their isHidden flags
+        val backupJson = repository.exportEncryptedBackupJson(
+            cards = cardsAfterHide,
+            passphrase = "BackupPassword!",
+            stacks = repository.allStacks.first()
+        )
+        val restoreResult = repository.restoreEncryptedBackupJson(
+            payload = backupJson,
+            passphrase = "BackupPassword!",
+            replaceExisting = true
+        )
+        assertTrue(restoreResult.isSuccess)
+        assertEquals(2, restoreResult.getOrNull())
+
+        val restoredCards = repository.allCards.first()
+        val restoredCoupon = restoredCards.first { it.title == "Expired Voucher" }
+        val restoredActive = restoredCards.first { it.title == "Active Visa" }
+        assertTrue(restoredCoupon.isHidden)
+        assertFalse(restoredActive.isHidden)
+
+        // Unhide restored coupon
+        repository.setCardHidden(restoredCoupon.id, false)
+        assertFalse(repository.allCards.first().first { it.id == restoredCoupon.id }.isHidden)
+    }
+
+    @Test
+    fun testMigration3To4AddsIsHiddenDefaultFalse() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_3_4.db"
+        context.deleteDatabase(dbName)
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(3) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS cards (
+                                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                title TEXT NOT NULL,
+                                cardholderName TEXT NOT NULL,
+                                cardNumber TEXT NOT NULL,
+                                expiryDate TEXT NOT NULL,
+                                cvv TEXT NOT NULL,
+                                cardType TEXT NOT NULL,
+                                category TEXT NOT NULL,
+                                bankOrIssuer TEXT NOT NULL,
+                                themeColorHex TEXT NOT NULL,
+                                gradientEndHex TEXT NOT NULL,
+                                notes TEXT NOT NULL,
+                                nfcTagUid TEXT NOT NULL,
+                                scannedVia TEXT NOT NULL,
+                                isFavorite INTEGER NOT NULL,
+                                slotIndex INTEGER NOT NULL,
+                                createdAt INTEGER NOT NULL,
+                                cardArtUrl TEXT NOT NULL DEFAULT '',
+                                stackId INTEGER NOT NULL DEFAULT 1
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            INSERT INTO cards (
+                                title, cardholderName, cardNumber, expiryDate, cvv,
+                                cardType, category, bankOrIssuer, themeColorHex, gradientEndHex,
+                                notes, nfcTagUid, scannedVia, isFavorite, slotIndex, createdAt, cardArtUrl, stackId
+                            ) VALUES (
+                                'Existing Card', 'JOHN DOE', '5500000000000004', '11/28', '999',
+                                'MASTERCARD', 'PAYMENT', 'Citibank', '#1E293B', '#0F172A',
+                                '', '', 'MANUAL', 0, 0, 1000, '', 1
+                            )
+                            """.trimIndent()
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                })
+                .build()
+        )
+
+        val v3Db = openHelper.writableDatabase
+        AppDatabase.MIGRATION_3_4.migrate(v3Db)
+
+        v3Db.query("SELECT title, isHidden FROM cards").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Existing Card", cursor.getString(0))
+            assertEquals(0, cursor.getInt(1))
         }
         openHelper.close()
         context.deleteDatabase(dbName)

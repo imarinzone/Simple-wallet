@@ -88,6 +88,10 @@ class WalletRepository(
         )
     }
 
+    suspend fun setCardHidden(cardId: Long, hidden: Boolean) = withContext(Dispatchers.IO) {
+        cardDao.setCardHidden(cardId = cardId, isHidden = hidden)
+    }
+
     suspend fun getCardById(id: Long): Flow<CardEntity?> = cardDao.getCardById(id)
 
     suspend fun saveCard(card: CardEntity): Long = withContext(Dispatchers.IO) {
@@ -128,7 +132,7 @@ class WalletRepository(
         stacks: List<StackEntity> = emptyList()
     ): String {
         val root = JSONObject()
-        root.put("version", 3)
+        root.put("version", 4)
         root.put("app", "One Wallet")
         root.put("backupName", backupName)
         root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
@@ -167,6 +171,7 @@ class WalletRepository(
             obj.put("isFavorite", c.isFavorite)
             obj.put("slotIndex", c.slotIndex)
             obj.put("stackId", c.stackId)
+            obj.put("isHidden", c.isHidden)
             cardsArray.put(obj)
         }
         root.put("cards", cardsArray)
@@ -204,7 +209,7 @@ class WalletRepository(
         val ciphertext = cipher.doFinal(rawJson.toByteArray(StandardCharsets.UTF_8))
 
         val encryptedRoot = JSONObject()
-        encryptedRoot.put("version", 3)
+        encryptedRoot.put("version", 4)
         encryptedRoot.put("app", "One Wallet")
         encryptedRoot.put("encrypted", true)
         encryptedRoot.put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
@@ -316,7 +321,8 @@ class WalletRepository(
                 cardArtUrl = obj.optString("cardArtUrl", ""),
                 isFavorite = obj.optBoolean("isFavorite", false),
                 slotIndex = obj.optInt("slotIndex", i),
-                stackId = mappedStackId
+                stackId = mappedStackId,
+                isHidden = obj.optBoolean("isHidden", false)
             )
             restoredCards.add(card)
         }

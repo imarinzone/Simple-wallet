@@ -51,4 +51,7 @@ interface CardDao {
 
     @Query("UPDATE cards SET stackId = :toStackId WHERE stackId = :fromStackId")
     suspend fun reassignCardsBetweenStacks(fromStackId: Long, toStackId: Long)
+
+    @Query("UPDATE cards SET isHidden = :isHidden WHERE id = :cardId")
+    suspend fun setCardHidden(cardId: Long, isHidden: Boolean)
 }

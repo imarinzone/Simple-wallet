@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +62,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -140,6 +145,7 @@ fun EditCardScreen(
     var gradientEndHex by remember { mutableStateOf(card.gradientEndHex) }
     var notes by remember { mutableStateOf(card.notes) }
     var selectedStackId by remember(card.id) { mutableStateOf(card.stackId) }
+    var isHidden by remember(card.id) { mutableStateOf(card.isHidden) }
 
     val isNfcOrigin = remember(card.scannedVia, card.nfcTagUid) {
         card.scannedVia.equals("NFC", ignoreCase = true) || card.nfcTagUid.isNotBlank()
@@ -245,7 +251,8 @@ fun EditCardScreen(
         themeColorHex = themeColorHex,
         gradientEndHex = gradientEndHex,
         notes = notes,
-        stackId = selectedStackId
+        stackId = selectedStackId,
+        isHidden = isHidden
     )
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -276,7 +283,8 @@ fun EditCardScreen(
             themeColorHex = themeColorHex,
             gradientEndHex = gradientEndHex,
             notes = notes,
-            stackId = selectedStackId
+            stackId = selectedStackId,
+            isHidden = isHidden
         )
         haptics?.success()
         onSaveCard(updated)
@@ -1051,7 +1059,67 @@ fun EditCardScreen(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Surface(
+                onClick = {
+                    haptics?.cardSelect()
+                    isHidden = !isHidden
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = if (isHidden) {
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (isHidden) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("edit_hide_card_row")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = null,
+                        tint = if (isHidden) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hide from Stack",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Keep deactivated, expired cards, or coupons off your active stack",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isHidden,
+                        onCheckedChange = { checked ->
+                            haptics?.cardSelect()
+                            isHidden = checked
+                        },
+                        modifier = Modifier.testTag("edit_hide_card_switch")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
 
             // ================= 4. ACTION BUTTONS =================
             ElevatedButton(

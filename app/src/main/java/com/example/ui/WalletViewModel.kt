@@ -393,6 +393,17 @@ class WalletViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setCardHidden(card: CardEntity, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setCardHidden(card.id, hidden)
+            if (hidden) {
+                haptics.stackCollapse()
+            } else {
+                haptics.success()
+            }
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         prefs.edit().putString("pref_theme_mode", mode.name).apply()
